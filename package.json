@@ -1,15 +1,38 @@
 {
   "name": "antigravity-telemetry-exporter",
   "displayName": "Antigravity Telemetry Exporter",
-  "description": "Modular telemetry reader and CSV/JSON exporter for Antigravity in VS Code.",
+  "description": "Read local Antigravity telemetry, monitor live quota in the status bar, and export turns, sessions, and quota snapshots to CSV or JSON.",
   "version": "0.1.0",
   "publisher": "james-mcgarr",
-  "author": "James McGarr",
+  "author": {
+    "name": "James McGarr",
+    "url": "https://github.com/JamesDaniel"
+  },
   "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JamesDaniel/Antigravity-Telemetry-Exporter.git"
+  },
+  "homepage": "https://github.com/JamesDaniel/Antigravity-Telemetry-Exporter#readme",
+  "bugs": {
+    "url": "https://github.com/JamesDaniel/Antigravity-Telemetry-Exporter/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "telemetry",
+    "exporter",
+    "csv",
+    "json",
+    "quota",
+    "analytics",
+    "tokens"
+  ],
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
+    "Data Science",
     "Other"
   ],
   "activationEvents": [
@@ -84,6 +107,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "lint:syntax": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.name.endsWith('.js'))cp.execFileSync(process.execPath,['-c',p],{stdio:'inherit'})}}walk('src')\"",
-    "package": "npx --yes @vscode/vsce package"
+    "package": "npx --yes @vscode/vsce package",
+    "publish:ovsx": "npx --yes ovsx publish",
+    "publish:vscode": "npx --yes @vscode/vsce publish"
   }
 }

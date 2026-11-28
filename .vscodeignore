@@ -8,6 +8,7 @@ node_modules/**
 test/**
 ARCHITECTURE.md
 jsconfig.json
+package-lock.json
 *.vsix
 *.log
 .DS_Store
