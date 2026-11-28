@@ -33,6 +33,12 @@ Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
 | `antigravityTelemetryExporter.quotaRefreshIntervalSeconds` | `60` | Interval in seconds between live quota snapshot checks (`15`–`3600`). |
 | `antigravityTelemetryExporter.sqlitePath` | `""` | Optional custom path to the `sqlite3` CLI fallback binary. |
 
+## Design Philosophy
+
+- **Stay within the extension's scope:** Do the best job possible with what this extension directly controls and keep the implementation simple.
+- **Don't work around upstream limits:** If external systems (such as Antigravity's local SQLite databases or Language Server RPCs) return incomplete data or lack certain fields (for example, unavailable quota snapshots), export what is genuinely available rather than fabricating data or over-engineering client-side hacks. Fixes for limitations in external interfaces belong in those interfaces, not the client.
+- **Fail safely at external boundaries:** Use defensive parsing and error handling around filesystem reads, SQLite locks/schema differences, binary protobuf blobs, timestamps, and loopback RPC responses so unexpected or incomplete external input never crashes the extension.
+
 ## Development
 
 ```bash
