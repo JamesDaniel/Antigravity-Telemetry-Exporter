@@ -1,0 +1,15 @@
+# Read-only reference repositories
+antigravity-cockpit/
+Antigravity-Telemetry/
+
+# Dependencies & build artifacts
+node_modules/
+dist/
+*.vsix
+*.log
+
+# Local environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db

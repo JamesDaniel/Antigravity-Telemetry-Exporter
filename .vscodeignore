@@ -1,0 +1,13 @@
+.git/**
+.gitignore
+.vscode/**
+.vscodeignore
+antigravity-cockpit/**
+Antigravity-Telemetry/**
+node_modules/**
+test/**
+ARCHITECTURE.md
+jsconfig.json
+*.vsix
+*.log
+.DS_Store

@@ -1,0 +1,36 @@
+{
+  "name": "antigravity-telemetry-exporter",
+  "displayName": "Antigravity Telemetry Exporter",
+  "description": "Modular telemetry reader and exporter for Antigravity in VS Code.",
+  "version": "0.1.0",
+  "publisher": "james-mcgarr",
+  "author": "James McGarr",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "antigravityTelemetryExporter.statusCheck",
+        "title": "Antigravity Telemetry Exporter: Status Check"
+      }
+    ],
+    "configuration": {
+      "title": "Antigravity Telemetry Exporter",
+      "properties": {}
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "lint:syntax": "node -e \"const fs=require('fs'),cp=require('child_process');for(const f of ['src/extension.js','src/config/settings.js','src/commands/index.js','src/commands/statusCheck.js','src/utils/logger.js'])cp.execFileSync(process.execPath,['-c',f],{stdio:'inherit'})\"",
+    "package": "npx --yes @vscode/vsce package"
+  }
+}
