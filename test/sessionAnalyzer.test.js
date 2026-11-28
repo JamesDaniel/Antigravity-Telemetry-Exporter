@@ -163,3 +163,43 @@ test('extractSessionActivity handles step_type 15/132 without double-counting an
     fs.rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test('collectLocalTelemetry handles invalid last_modified_time without throwing', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-bad-date-test-'));
+  try {
+    const rootDir = path.join(home, '.gemini', 'antigravity');
+    const convDir = path.join(rootDir, 'conversations');
+    fs.mkdirSync(convDir, { recursive: true });
+
+    const summariesDb = new DatabaseSync(path.join(rootDir, 'conversation_summaries.db'));
+    summariesDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER,
+        last_modified_time TEXT, workspace_uris TEXT, parent_conversation_id TEXT,
+        nesting_depth INTEGER, agent_name TEXT, killed INTEGER, raw_summary BLOB
+      );
+    `);
+    summariesDb.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, last_modified_time)
+      VALUES (?, ?, ?)
+    `).run('conv-bad-date', 'Bad Date Chat', 'not-a-valid-date');
+    summariesDb.close();
+
+    const convDb = new DatabaseSync(path.join(convDir, 'conv-bad-date.db'));
+    convDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+    convDb.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+      0,
+      buildGenBlob({
+        model: 'gemini-4-neon', fresh: 100, cached: 0, output: 50, thinking: 10,
+        response: 40, context: 100, ceiling: 256000
+      })
+    );
+    convDb.close();
+
+    const res = collectLocalTelemetry({ homeDir: home });
+    assert.equal(res.sessions.length, 1);
+    assert.ok(!Number.isNaN(Date.parse(res.sessions[0].lastModifiedUtc)));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

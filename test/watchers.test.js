@@ -50,6 +50,8 @@ test('createTelemetryWatchers debounces conversation .db-wal changes and ignores
 
   try {
     fs.writeFileSync(path.join(convDir, 'ignore.txt'), 'nope');
+    fs.writeFileSync(path.join(convDir, 'abc.db-shm'), 'shm-should-be-ignored');
+    fs.writeFileSync(path.join(rootDir, 'conversation_summaries.db-shm'), 'shm-should-be-ignored');
     fs.writeFileSync(path.join(convDir, 'abc.db-wal'), '1');
     fs.writeFileSync(path.join(convDir, 'abc.db-wal'), '12');
 

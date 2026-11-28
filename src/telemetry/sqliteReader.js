@@ -122,14 +122,27 @@ function queryRowsViaCli(bin, dbPath, renderedSql) {
   };
 
   // 1. Modern sqlite3: -readonly -json
-  // 2. Intermediate sqlite3 (no -readonly): -json
-  for (const flags of [['-readonly', '-json'], ['-json']]) {
-    try {
-      const stdout = execFileSync(bin, [...flags, dbPath, renderedSql], execOpts);
-      const trimmed = stdout.trim();
-      return trimmed ? JSON.parse(trimmed) : [];
-    } catch {
-      // Try next fallback
+  // 2. Intermediate sqlite3 (only if -readonly is unsupported): -json
+  try {
+    const stdout = execFileSync(bin, ['-readonly', '-json', dbPath, renderedSql], execOpts);
+    const trimmed = stdout.trim();
+    return trimmed ? JSON.parse(trimmed) : [];
+  } catch (err) {
+    const stderr = String((err && err.stderr) || '');
+    const isUnknownOption = /unknown option/i.test(stderr);
+    if (!isUnknownOption) {
+      throw err;
+    }
+  }
+
+  try {
+    const stdout = execFileSync(bin, ['-json', dbPath, renderedSql], execOpts);
+    const trimmed = stdout.trim();
+    return trimmed ? JSON.parse(trimmed) : [];
+  } catch (err) {
+    const stderr = String((err && err.stderr) || '');
+    if (!/unknown option/i.test(stderr)) {
+      throw err;
     }
   }
 

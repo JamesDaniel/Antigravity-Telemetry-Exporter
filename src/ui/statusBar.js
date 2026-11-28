@@ -11,6 +11,7 @@ function createStatusBar() {
 
   let lastText = '';
   let lastTooltip = '';
+  let shown = false;
 
   function formatCompact(n) {
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -62,11 +63,20 @@ function createStatusBar() {
       lastTooltip = nextTooltipStr;
     }
 
-    item.show();
+    if (!shown) {
+      item.show();
+      shown = true;
+    }
   }
 
   return {
     update,
+    hide() {
+      if (shown) {
+        item.hide();
+        shown = false;
+      }
+    },
     dispose() {
       item.dispose();
     }

@@ -1,3 +1,4 @@
+const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
 
@@ -50,8 +51,9 @@ function parseUnixProcessList(stdout) {
  */
 function parseListeningPorts(stdout, filterPid) {
   const ports = [];
+  const pidRe = filterPid ? new RegExp(`(?:pid=|\\b)${String(filterPid).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`) : null;
   for (const line of String(stdout || '').split('\n')) {
-    if (filterPid && !line.includes(String(filterPid))) continue;
+    if (pidRe && !pidRe.test(line)) continue;
     const ssMatch = line.match(/(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1\]|\[::\]|::):(\d+)/);
     const lsofMatch = line.match(/[:.](\d+)\s+\(LISTEN\)/);
     const netstatMatch = line.includes('LISTENING') ? line.trim().split(/\s+/)[1] : null;
@@ -78,9 +80,12 @@ function parseListeningPorts(stdout, filterPid) {
  * @param {string} [capturedAtUtc]
  */
 function parseQuotaSummaryResponse(parsed, capturedAtUtc = new Date().toISOString()) {
-  const groups = parsed && parsed.response && Array.isArray(parsed.response.groups)
-    ? parsed.response.groups
-    : null;
+  const groups =
+    parsed && parsed.response && Array.isArray(parsed.response.groups)
+      ? parsed.response.groups
+      : parsed && Array.isArray(parsed.groups)
+        ? parsed.groups
+        : null;
   if (!groups) return null;
 
   const buckets = [];
@@ -125,21 +130,12 @@ function parseUserStatusModels(parsed) {
   return models;
 }
 
-/**
- * Performs a loopback HTTPS POST to the local Language Server.
- *
- * @param {number} port
- * @param {string} token
- * @param {string} endpointPath
- * @param {object} body
- * @param {number} [timeoutMs]
- */
-function postLocalRpc(port, token, endpointPath, body, timeoutMs = 800) {
+function postLocalRpcOnce(transport, hostname, port, token, endpointPath, body, timeoutMs = 800) {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
-    const req = https.request(
+    const req = transport.request(
       {
-        hostname: '127.0.0.1',
+        hostname,
         port,
         path: endpointPath,
         method: 'POST',
@@ -149,7 +145,7 @@ function postLocalRpc(port, token, endpointPath, body, timeoutMs = 800) {
           'X-CSRF-Token': token,
           'Content-Length': Buffer.byteLength(payload)
         },
-        rejectUnauthorized: false,
+        ...(transport === https ? { rejectUnauthorized: false } : {}),
         timeout: timeoutMs
       },
       (res) => {
@@ -172,6 +168,31 @@ function postLocalRpc(port, token, endpointPath, body, timeoutMs = 800) {
     req.write(payload);
     req.end();
   });
+}
+
+/**
+ * Performs a loopback HTTPS POST (falling back to HTTP / IPv6 `[::1]`) to the local Language Server.
+ *
+ * @param {number} port
+ * @param {string} token
+ * @param {string} endpointPath
+ * @param {object} body
+ * @param {number} [timeoutMs]
+ */
+async function postLocalRpc(port, token, endpointPath, body, timeoutMs = 800) {
+  try {
+    return await postLocalRpcOnce(https, '127.0.0.1', port, token, endpointPath, body, timeoutMs);
+  } catch (httpsErr) {
+    try {
+      return await postLocalRpcOnce(http, '127.0.0.1', port, token, endpointPath, body, timeoutMs);
+    } catch {
+      try {
+        return await postLocalRpcOnce(https, '::1', port, token, endpointPath, body, timeoutMs);
+      } catch {
+        throw httpsErr;
+      }
+    }
+  }
 }
 
 /**
@@ -235,24 +256,23 @@ function createQuotaClient(options = {}) {
         .filter(Boolean);
     }
 
-    const psOut = await execFileAsync('ps', ['-eo', 'pid,command'], 3000);
+    const psOut = await execFileAsync('ps', ['-ww', '-eo', 'pid,command'], 3000);
     const procs = parseUnixProcessList(psOut);
     if (procs.length === 0) return [];
 
+    // Run `ss -tulpn` once on Linux; fall back to `lsof` per PID whenever `ss` yields no ports for that PID
+    const sharedSsOut = platform !== 'darwin' ? await execFileAsync('ss', ['-tulpn'], 2000) : '';
+
     const candidates = [];
     for (const p of procs) {
-      let portOut = '';
-      if (platform === 'darwin') {
-        portOut = await execFileAsync('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-p', p.pid], 2000);
-      } else {
-        portOut = await execFileAsync('ss', ['-tulpn'], 2000);
-        if (!portOut) {
-          portOut = await execFileAsync('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-p', p.pid], 2000);
-        }
+      let ports = sharedSsOut ? parseListeningPorts(sharedSsOut, p.pid) : [];
+      if (ports.length === 0) {
+        const lsofOut = await execFileAsync('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-p', p.pid], 2000);
+        ports = parseListeningPorts(lsofOut, p.pid);
       }
       candidates.push({
         ...p,
-        ports: parseListeningPorts(portOut, p.pid)
+        ports
       });
     }
     return candidates;
@@ -277,9 +297,10 @@ function createQuotaClient(options = {}) {
     const candidates = await discoverCandidates();
     for (const cand of candidates) {
       const portsToTry = [...cand.ports];
-      if (cand.basePort) {
-        for (let d = 0; d <= 30; d++) {
-          if (!portsToTry.includes(cand.basePort + d)) portsToTry.push(cand.basePort + d);
+      // Only fall back to basePort scanning when OS socket inspection returned no listening ports
+      if (portsToTry.length === 0 && cand.basePort) {
+        for (let d = 0; d <= 10; d++) {
+          portsToTry.push(cand.basePort + d);
         }
       }
       for (const port of portsToTry) {

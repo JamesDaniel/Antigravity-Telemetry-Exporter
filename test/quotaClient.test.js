@@ -28,7 +28,8 @@ test('parseUnixProcessList and parseListeningPorts handle IPv4, IPv6 [::1], and 
 
   const ssOut = [
     'tcp LISTEN 0 128 127.0.0.1:42101 0.0.0.0:* users:(("language_server",pid=1234,fd=9))',
-    'tcp LISTEN 0 128 [::1]:42102 [::]:* users:(("language_server",pid=1234,fd=10))'
+    'tcp LISTEN 0 128 [::1]:42102 [::]:* users:(("language_server",pid=1234,fd=10))',
+    'tcp LISTEN 0 128 127.0.0.1:49999 0.0.0.0:* users:(("other",pid=12345,fd=11))'
   ].join('\n');
 
   assert.deepEqual(parseListeningPorts(ssOut, '1234'), [42101, 42102]);
@@ -60,6 +61,12 @@ test('parseQuotaSummaryResponse and parseUserStatusModels normalize RPC payloads
   assert.equal(buckets[0].pool, 'gemini');
   assert.equal(buckets[0].remainingPct, 76);
   assert.equal(buckets[2].pool, 'claude');
+
+  const topLevelBuckets = parseQuotaSummaryResponse({
+    groups: [{ displayName: 'Gemini', buckets: [{ window: '5h', remainingFraction: 0.9 }] }]
+  });
+  assert.equal(topLevelBuckets.length, 1);
+  assert.equal(topLevelBuckets[0].remainingPct, 90);
 
   const models = parseUserStatusModels({
     userStatus: {

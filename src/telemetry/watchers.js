@@ -1,10 +1,12 @@
 const fs = require('fs');
 
-const CONV_DB_RE = /\.db(-wal|-shm|-journal)?$/;
+const CONV_DB_RE = /\.db(-wal|-journal)?$/;
+const SUMMARIES_DB_RE = /^conversation_summaries\.db(-wal|-journal)?$/;
 
 /**
  * Watches Antigravity `conversations/` and root directories for live DB/WAL writes,
- * invoking `onChange` after a short debounce window.
+ * ignoring `-shm` shared-memory index touches (which read-only SQLite opens trigger)
+ * and coalescing events per root after a debounce window.
  *
  * Adapted from Antigravity-Telemetry (MIT).
  *
@@ -16,8 +18,8 @@ const CONV_DB_RE = /\.db(-wal|-shm|-journal)?$/;
  * }} options
  */
 function createTelemetryWatchers(roots, options) {
-  const convDebounceMs = typeof options.convDebounceMs === 'number' ? options.convDebounceMs : 400;
-  const summaryDebounceMs = typeof options.summaryDebounceMs === 'number' ? options.summaryDebounceMs : 600;
+  const convDebounceMs = typeof options.convDebounceMs === 'number' ? options.convDebounceMs : 800;
+  const summaryDebounceMs = typeof options.summaryDebounceMs === 'number' ? options.summaryDebounceMs : 1000;
   const watchers = [];
   const timers = new Map();
 
@@ -35,7 +37,7 @@ function createTelemetryWatchers(roots, options) {
       try {
         const w = fs.watch(root.convDir, (_eventType, filename) => {
           if (!filename || !CONV_DB_RE.test(filename)) return;
-          trigger(`conv:${root.id}:${filename}`, convDebounceMs, {
+          trigger(`conv:${root.id}`, convDebounceMs, {
             kind: 'conversation',
             rootId: root.id,
             filename
@@ -50,7 +52,7 @@ function createTelemetryWatchers(roots, options) {
     if (root.rootDir && fs.existsSync(root.rootDir)) {
       try {
         const w = fs.watch(root.rootDir, (_eventType, filename) => {
-          if (!filename || !filename.startsWith('conversation_summaries.db')) return;
+          if (!filename || !SUMMARIES_DB_RE.test(filename)) return;
           trigger(`sum:${root.id}`, summaryDebounceMs, {
             kind: 'summaries',
             rootId: root.id,

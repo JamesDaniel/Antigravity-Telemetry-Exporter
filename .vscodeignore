@@ -2,6 +2,8 @@
 .gitignore
 .vscode/**
 .vscodeignore
+.export-example/**
+export-example/**
 antigravity-cockpit/**
 Antigravity-Telemetry/**
 node_modules/**

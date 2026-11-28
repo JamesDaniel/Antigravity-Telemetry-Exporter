@@ -12,6 +12,7 @@ const { extractSessionActivity } = require('./activityReader');
 
 const COMPACTION_DROP_THRESHOLD = 10000;
 const REBOUND_RATIO = 0.85;
+const summaryCacheByMap = new WeakMap();
 
 /**
  * Reconciles true context compactions across a turn timeline, filtering out transient
@@ -49,6 +50,25 @@ function reconcileCompactions(turns) {
   return compactionsCount;
 }
 
+function safeParseIso(raw, fallbackMs) {
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const ms = typeof raw === 'number' ? raw : Date.parse(raw);
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  return new Date(fallbackMs).toISOString();
+}
+
+function getLatestDbMtimeMs(dbPath, stat) {
+  let latest = stat ? stat.mtimeMs : Date.now();
+  try {
+    const walStat = fs.statSync(`${dbPath}-wal`);
+    if (walStat.mtimeMs > latest) latest = walStat.mtimeMs;
+  } catch {
+    // No WAL file
+  }
+  return latest;
+}
+
 /**
  * Analyzes a single conversation database into normalized per-turn and session metrics.
  * Retains per-turn `modelName` so mid-session model switches align with BigQuery billing SKUs.
@@ -65,12 +85,12 @@ function reconcileCompactions(turns) {
 function analyzeConversationDb(params) {
   const { dbPath, conversationId, source, rootDir, summary, resolveTurnTimestamp } = params;
   const genResult = readGenMetadataRows(dbPath);
-  if (!genResult || genResult.rows.length === 0) return null;
+  if (!genResult) return { status: 'error', result: null };
+  if (genResult.rows.length === 0) return { status: 'empty', result: null };
 
   const stat = fs.statSync(dbPath);
-  const fallbackIso = (summary && summary.last_modified_time)
-    ? new Date(summary.last_modified_time).toISOString()
-    : new Date(stat.mtimeMs).toISOString();
+  const latestMtimeMs = getLatestDbMtimeMs(dbPath, stat);
+  const fallbackIso = safeParseIso(summary && summary.last_modified_time, latestMtimeMs);
 
   let workspaceInfo = summary && summary.workspace_uris
     ? parseWorkspaceInfo(summary.workspace_uris)
@@ -113,7 +133,7 @@ function analyzeConversationDb(params) {
       lastKnownCeiling = decoded.contextCeiling;
       hasSeenCeiling = true;
     } else if (!hasSeenCeiling) {
-      lastKnownCeiling = 255000;
+      lastKnownCeiling = 256000;
     }
 
     const totalInput = decoded.nonCachedInput + decoded.cachedInput;
@@ -151,7 +171,7 @@ function analyzeConversationDb(params) {
     });
   }
 
-  if (turns.length === 0) return null;
+  if (turns.length === 0) return { status: 'empty', result: null };
 
   const compactionsCount = reconcileCompactions(turns);
   const activity = extractSessionActivity(dbPath, { rootDir, conversationId });
@@ -172,6 +192,7 @@ function analyzeConversationDb(params) {
     source,
     title,
     lastModifiedUtc: fallbackIso,
+    dbMtimeMs: latestMtimeMs,
     calls: turns.length,
     modelName: lastKnownModel,
     totalNonCachedInput,
@@ -185,7 +206,7 @@ function analyzeConversationDb(params) {
     ...activity
   };
 
-  return { session, turns };
+  return { status: 'ok', result: { session, turns } };
 }
 
 /**
@@ -202,16 +223,41 @@ function analyzeConversationDb(params) {
 function collectLocalTelemetry(options = {}) {
   const roots = getInstallationRoots({ dataSource: options.dataSource, homeDir: options.homeDir });
   const cache = options.cache || new Map();
+  let summariesCache = summaryCacheByMap.get(cache);
+  if (!summariesCache) {
+    summariesCache = new Map();
+    summaryCacheByMap.set(cache, summariesCache);
+  }
   const sessions = [];
   const turns = [];
 
   for (const root of roots) {
     if (!fs.existsSync(root.convDir)) continue;
 
-    const summaryRes = readConversationSummaries(root.summariesDb);
-    const summaryMap = new Map();
-    for (const row of summaryRes.rows) {
-      if (row.conversation_id) summaryMap.set(row.conversation_id, row);
+    let summaryMap = new Map();
+    if (root.summariesDb && fs.existsSync(root.summariesDb)) {
+      let sumStat = null;
+      try {
+        sumStat = fs.statSync(root.summariesDb);
+      } catch {
+        sumStat = null;
+      }
+      const sumSig = sumStat ? `${sumStat.mtimeMs}:${sumStat.size}:${getWalSignature(root.summariesDb)}` : 'missing';
+      const cachedSum = summariesCache.get(root.id);
+      if (cachedSum && cachedSum.sig === sumSig) {
+        summaryMap = cachedSum.result;
+      } else {
+        const summaryRes = readConversationSummaries(root.summariesDb);
+        if (summaryRes.status === 'ok' || summaryRes.status === 'empty') {
+          for (const row of summaryRes.rows) {
+            if (row.conversation_id) summaryMap.set(row.conversation_id, row);
+          }
+          summariesCache.set(root.id, { sig: sumSig, result: summaryMap });
+        } else if (cachedSum) {
+          // DB temporarily locked — keep last known summaries instead of blanking metadata
+          summaryMap = cachedSum.result;
+        }
+      }
     }
 
     let entries = [];
@@ -242,7 +288,7 @@ function collectLocalTelemetry(options = {}) {
       if (cached && cached.sig === sig) {
         analyzed = cached.result;
       } else {
-        analyzed = analyzeConversationDb({
+        const outcome = analyzeConversationDb({
           dbPath,
           conversationId,
           source: root.id,
@@ -250,8 +296,12 @@ function collectLocalTelemetry(options = {}) {
           summary,
           resolveTurnTimestamp: options.resolveTurnTimestamp
         });
-        if (analyzed) {
+        if (outcome.status === 'ok' || outcome.status === 'empty') {
+          analyzed = outcome.result;
           cache.set(cacheKey, { sig, result: analyzed });
+        } else {
+          // Transient SQLite lock/error: retain previous cached result if any and retry next cycle
+          analyzed = cached ? cached.result : null;
         }
       }
 

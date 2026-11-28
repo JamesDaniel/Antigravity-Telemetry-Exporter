@@ -40,7 +40,8 @@ function installVscodeStub(overrides = {}) {
           tooltip: undefined,
           command: undefined,
           visible: false,
-          show() { this.visible = true; },
+          showCalls: 0,
+          show() { this.visible = true; this.showCalls++; },
           hide() { this.visible = false; },
           dispose() { this.visible = false; }
         };

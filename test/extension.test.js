@@ -45,6 +45,7 @@ test('activate registers commands, status bar, public API, and exports 3-file CS
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.refreshNow'));
     assert.equal(stub.statusBarItems.length, 1);
     assert.equal(stub.statusBarItems[0].visible, true);
+    assert.equal(stub.statusBarItems[0].showCalls, 1);
 
     stub.registeredCommands.get('antigravityTelemetryExporter.statusCheck')();
     assert.ok(stub.infoMessages[0].includes('Antigravity Telemetry Exporter is ready'));

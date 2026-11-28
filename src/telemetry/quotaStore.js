@@ -9,9 +9,14 @@ function createQuotaStore(storageDir) {
   const filePath = path.join(storageDir, 'quota-snapshots.jsonl');
   /** @type {Map<string, string>} */
   const lastSignatureByKey = new Map();
+  /** @type {Array<any>} */
+  let cachedRows = [];
 
   function loadAll() {
-    if (!fs.existsSync(filePath)) return [];
+    if (!fs.existsSync(filePath)) {
+      cachedRows = [];
+      return [];
+    }
     const rows = [];
     try {
       const content = fs.readFileSync(filePath, 'utf8');
@@ -30,10 +35,11 @@ function createQuotaStore(storageDir) {
     } catch {
       return [];
     }
-    return rows;
+    cachedRows = rows;
+    return rows.slice();
   }
 
-  // Seed deduplication state from existing log
+  // Seed deduplication state and in-memory cache from existing log
   loadAll();
 
   /**
@@ -50,6 +56,7 @@ function createQuotaStore(storageDir) {
       const sig = `${b.remainingPct}:${b.resetTimeUtc || ''}`;
       if (lastSignatureByKey.get(key) === sig) continue;
       lastSignatureByKey.set(key, sig);
+      cachedRows.push(b);
       toAppend.push(JSON.stringify(b));
     }
 
@@ -63,7 +70,8 @@ function createQuotaStore(storageDir) {
   return {
     filePath,
     recordBuckets,
-    loadAll
+    loadAll,
+    getCached: () => cachedRows.slice()
   };
 }
 

@@ -3,27 +3,111 @@ const path = require('path');
 const vscode = require('vscode');
 const { getSettings } = require('../config/settings');
 const { exportTelemetryBundle } = require('../exporters');
+const { DATE_RANGE_PRESETS, getTopLevelConversations } = require('../exporters/filter');
 
 const id = 'antigravityTelemetryExporter.exportTelemetry';
 
+function formatShortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
 /**
- * Exports the 3-file telemetry bundle (`turns`, `sessions`, `quota_snapshots`) in CSV or JSON.
+ * Exports the 3-file telemetry bundle (`turns`, `sessions`, `quota_snapshots`) in CSV or JSON,
+ * with interactive scope (all conversations by date range, or a single chat window + its subagents).
  *
  * @param {{ logger: any, collector: any }} deps
- * @param {{ format?: 'csv' | 'json', targetDir?: string }} [argOptions]
+ * @param {{
+ *   format?: 'csv' | 'json',
+ *   targetDir?: string,
+ *   scope?: 'all' | 'conversation',
+ *   dateRange?: string,
+ *   sinceUtc?: string,
+ *   untilUtc?: string,
+ *   conversationId?: string
+ * }} [argOptions]
  */
 async function execute({ logger, collector }, argOptions = {}) {
   const settings = getSettings();
   collector.refreshLocal(false);
   const snapshot = collector.getSnapshot();
 
+  const isProgrammatic = Boolean(
+    argOptions &&
+    (argOptions.format !== undefined ||
+      argOptions.targetDir !== undefined ||
+      argOptions.scope !== undefined ||
+      argOptions.dateRange !== undefined ||
+      argOptions.sinceUtc !== undefined ||
+      argOptions.untilUtc !== undefined ||
+      argOptions.conversationId !== undefined)
+  );
+
+  let scope = argOptions.scope || (argOptions.conversationId ? 'conversation' : undefined);
+  let dateRange = argOptions.dateRange;
+  let conversationId = argOptions.conversationId;
+
+  if (!scope && !isProgrammatic) {
+    const pickedScope = await vscode.window.showQuickPick(
+      [
+        {
+          label: 'All Conversations (by Date Range)',
+          description: 'Filter by Today, Last 24h, Last 7d, Last 30d, or All time',
+          value: 'all'
+        },
+        {
+          label: 'Single Chat Window (+ Subagents)',
+          description: 'Export one conversation and all subagents it spawned',
+          value: 'conversation'
+        }
+      ],
+      { placeHolder: 'Select what telemetry to export' }
+    );
+    if (!pickedScope) return null;
+    scope = pickedScope.value;
+  }
+
+  if (scope === 'conversation' && !conversationId) {
+    const topLevel = getTopLevelConversations(snapshot.sessions);
+    if (topLevel.length === 0) {
+      vscode.window.showInformationMessage('No Antigravity conversations are indexed yet.');
+      return null;
+    }
+
+    const pickedConv = await vscode.window.showQuickPick(
+      topLevel.map((s) => {
+        const subText = s.subagentCount > 0 ? ` · ${s.subagentCount} subagent${s.subagentCount === 1 ? '' : 's'}` : '';
+        const wsText = s.workspace ? `${s.workspace} · ` : '';
+        return {
+          label: s.title || s.conversationId,
+          description: `${wsText}${formatShortDate(s.lastModifiedUtc)} · ${s.calls} turns${subText}`,
+          detail: s.conversationId,
+          value: s.conversationId
+        };
+      }),
+      { placeHolder: 'Select a chat window to export (most recent first)' }
+    );
+    if (!pickedConv) return null;
+    conversationId = pickedConv.value;
+  }
+
+  if (scope === 'all' && !dateRange && !argOptions.sinceUtc && !argOptions.untilUtc) {
+    const pickedRange = await vscode.window.showQuickPick(DATE_RANGE_PRESETS, {
+      placeHolder: 'Select date range to export'
+    });
+    if (!pickedRange) return null;
+    dateRange = pickedRange.value;
+  }
+
   let format = argOptions.format;
   if (!format) {
+    const csvOpt = { label: 'CSV (3 files: turns.csv, sessions.csv, quota_snapshots.csv)', value: 'csv' };
+    const jsonOpt = { label: 'JSON (3 files: turns.json, sessions.json, quota_snapshots.json)', value: 'json' };
+    const formatItems = settings.exportFormat === 'json' ? [jsonOpt, csvOpt] : [csvOpt, jsonOpt];
     const picked = await vscode.window.showQuickPick(
-      [
-        { label: 'CSV (3 files: turns.csv, sessions.csv, quota_snapshots.csv)', value: 'csv' },
-        { label: 'JSON (3 files: turns.json, sessions.json, quota_snapshots.json)', value: 'json' }
-      ],
+      formatItems,
       { placeHolder: `Select export format (default: ${settings.exportFormat.toUpperCase()})` }
     );
     if (!picked) return null;
@@ -46,7 +130,11 @@ async function execute({ logger, collector }, argOptions = {}) {
   const result = exportTelemetryBundle(snapshot, {
     format,
     targetDir,
-    includeTitles: settings.includeTitles
+    includeTitles: settings.includeTitles,
+    dateRange: dateRange || 'all',
+    sinceUtc: argOptions.sinceUtc,
+    untilUtc: argOptions.untilUtc,
+    conversationId
   });
 
   const summary = result.written.map((w) => `${w.filename} (${w.rowCount} rows)`).join(', ');
