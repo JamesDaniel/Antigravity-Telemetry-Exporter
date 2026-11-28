@@ -8,7 +8,7 @@ const id = 'antigravityTelemetryExporter.refreshNow';
  * @param {{ logger: any, collector: any }} deps
  */
 async function execute({ logger, collector }) {
-  collector.refreshLocal(false);
+  collector.refreshLocal(true);
   await collector.refreshQuota();
   const snap = collector.getSnapshot();
   const msg = `Telemetry refreshed: ${snap.sessions.length} sessions, ${snap.turns.length} turns.`;

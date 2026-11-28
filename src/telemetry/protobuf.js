@@ -227,8 +227,10 @@ function decodeSubagentRole(rawSummary) {
         if (fNum === targetTag) return { start: fieldStart, end: fieldEnd };
         offset = fieldEnd;
       } else if (wType === 1) {
+        if (offset + 8 > limit) break;
         offset += 8;
       } else if (wType === 5) {
+        if (offset + 4 > limit) break;
         offset += 4;
       } else {
         break;
@@ -264,6 +266,9 @@ function decodeInDbWorkspaces(blob) {
     for (const f of fields) {
       if (f.type === 'string' && typeof f.val === 'string' && f.val.startsWith('file://')) {
         if (!uris.includes(f.val)) uris.push(f.val);
+      } else if (f.type === 'bytes' && Buffer.isBuffer(f.val)) {
+        const asUtf8 = f.val.toString('utf8');
+        if (asUtf8.startsWith('file://') && !uris.includes(asUtf8)) uris.push(asUtf8);
       } else if (f.type === 'message' && Array.isArray(f.val)) {
         walk(f.val);
       }

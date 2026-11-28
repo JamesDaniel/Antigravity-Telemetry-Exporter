@@ -54,7 +54,7 @@ function parseListeningPorts(stdout, filterPid) {
   const pidRe = filterPid ? new RegExp(`(?:pid=|\\b)${String(filterPid).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`) : null;
   for (const line of String(stdout || '').split('\n')) {
     if (pidRe && !pidRe.test(line)) continue;
-    const ssMatch = line.match(/(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1\]|\[::\]|::):(\d+)/);
+    const ssMatch = line.match(/(?:127\.0\.0\.1(?:%\S+)?|0\.0\.0\.0|\*|\[::1\]|::1|\[::\]|::):(\d+)/);
     const lsofMatch = line.match(/[:.](\d+)\s+\(LISTEN\)/);
     const netstatMatch = line.includes('LISTENING') ? line.trim().split(/\s+/)[1] : null;
 
@@ -94,7 +94,11 @@ function parseQuotaSummaryResponse(parsed, capturedAtUtc = new Date().toISOStrin
     const pool = displayName.toLowerCase().includes('gemini') ? 'gemini' : 'claude';
     for (const b of group.buckets || []) {
       const remainingPct = Math.round((Number(b.remainingFraction) || 0) * 100);
-      const resetTimeUtc = b.resetTime ? new Date(b.resetTime).toISOString() : '';
+      let resetTimeUtc = '';
+      if (b.resetTime) {
+        const ms = Date.parse(b.resetTime);
+        if (Number.isFinite(ms)) resetTimeUtc = new Date(ms).toISOString();
+      }
       buckets.push({
         capturedAtUtc,
         pool,
@@ -180,19 +184,21 @@ function postLocalRpcOnce(transport, hostname, port, token, endpointPath, body, 
  * @param {number} [timeoutMs]
  */
 async function postLocalRpc(port, token, endpointPath, body, timeoutMs = 800) {
-  try {
-    return await postLocalRpcOnce(https, '127.0.0.1', port, token, endpointPath, body, timeoutMs);
-  } catch (httpsErr) {
+  const attempts = [
+    [https, '127.0.0.1'],
+    [http, '127.0.0.1'],
+    [https, '::1'],
+    [http, '::1']
+  ];
+  let firstErr = null;
+  for (const [transport, host] of attempts) {
     try {
-      return await postLocalRpcOnce(http, '127.0.0.1', port, token, endpointPath, body, timeoutMs);
-    } catch {
-      try {
-        return await postLocalRpcOnce(https, '::1', port, token, endpointPath, body, timeoutMs);
-      } catch {
-        throw httpsErr;
-      }
+      return await postLocalRpcOnce(transport, host, port, token, endpointPath, body, timeoutMs);
+    } catch (err) {
+      if (!firstErr) firstErr = err;
     }
   }
+  throw firstErr;
 }
 
 /**
@@ -297,10 +303,11 @@ function createQuotaClient(options = {}) {
     const candidates = await discoverCandidates();
     for (const cand of candidates) {
       const portsToTry = [...cand.ports];
-      // Only fall back to basePort scanning when OS socket inspection returned no listening ports
-      if (portsToTry.length === 0 && cand.basePort) {
-        for (let d = 0; d <= 10; d++) {
-          portsToTry.push(cand.basePort + d);
+      // Mimic antigravity-cockpit: try direct OS-discovered ports first, then fall back to basePort range
+      if (cand.basePort) {
+        for (let d = 0; d <= 30; d++) {
+          const p = cand.basePort + d;
+          if (!portsToTry.includes(p)) portsToTry.push(p);
         }
       }
       for (const port of portsToTry) {

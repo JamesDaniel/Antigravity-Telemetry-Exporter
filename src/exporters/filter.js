@@ -65,6 +65,39 @@ function isWithinBounds(isoStr, startMs, endMs) {
   return true;
 }
 
+function buildChildrenIndex(sessions) {
+  const childrenByParent = new Map();
+  for (const s of sessions || []) {
+    if (!s || !s.conversationId || !s.parentConversationId) continue;
+    let children = childrenByParent.get(s.parentConversationId);
+    if (!children) {
+      children = [];
+      childrenByParent.set(s.parentConversationId, children);
+    }
+    children.push(s.conversationId);
+  }
+  return childrenByParent;
+}
+
+function collectFromIndex(childrenByParent, rootConversationId) {
+  const ids = new Set();
+  if (!rootConversationId) return ids;
+  ids.add(rootConversationId);
+  const stack = [rootConversationId];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    const children = childrenByParent.get(cur);
+    if (!children) continue;
+    for (const childId of children) {
+      if (!ids.has(childId)) {
+        ids.add(childId);
+        stack.push(childId);
+      }
+    }
+  }
+  return ids;
+}
+
 /**
  * Recursively collects `rootConversationId` and all descendant subagent conversation IDs
  * linked via `parentConversationId`.
@@ -74,21 +107,8 @@ function isWithinBounds(isoStr, startMs, endMs) {
  * @returns {Set<string>}
  */
 function collectConversationTreeIds(sessions, rootConversationId) {
-  const ids = new Set();
-  if (!rootConversationId) return ids;
-  ids.add(rootConversationId);
-
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const s of sessions || []) {
-      if (s && s.conversationId && s.parentConversationId && ids.has(s.parentConversationId) && !ids.has(s.conversationId)) {
-        ids.add(s.conversationId);
-        changed = true;
-      }
-    }
-  }
-  return ids;
+  if (!rootConversationId) return new Set();
+  return collectFromIndex(buildChildrenIndex(sessions), rootConversationId);
 }
 
 /**
@@ -99,16 +119,21 @@ function collectConversationTreeIds(sessions, rootConversationId) {
  */
 function getTopLevelConversations(sessions) {
   const list = Array.isArray(sessions) ? sessions : [];
+  const childrenByParent = buildChildrenIndex(list);
   const topLevel = list.filter((s) => s && !s.parentConversationId && !(Number(s.nestingDepth) > 0));
   return topLevel
     .map((s) => {
-      const treeIds = collectConversationTreeIds(list, s.conversationId);
+      const treeIds = collectFromIndex(childrenByParent, s.conversationId);
       return {
         ...s,
         subagentCount: Math.max(0, treeIds.size - 1)
       };
     })
-    .sort((a, b) => String(b.lastModifiedUtc || '').localeCompare(String(a.lastModifiedUtc || '')));
+    .sort((a, b) => {
+      const am = String(a.lastModifiedUtc || '');
+      const bm = String(b.lastModifiedUtc || '');
+      return bm < am ? -1 : bm > am ? 1 : 0;
+    });
 }
 
 /**
@@ -145,19 +170,26 @@ function filterSnapshot(snapshot, options = {}) {
   } else if (options.conversationId) {
     // When exporting a single chat without an explicit date cutoff, scope quota snapshots
     // to the conversation's own time span rather than dumping unrelated history.
-    const timestamps = [];
+    let minMs = Infinity;
+    let maxMs = -Infinity;
     for (const t of turns) {
       const ms = Date.parse(t.observedAtUtc);
-      if (Number.isFinite(ms)) timestamps.push(ms);
+      if (Number.isFinite(ms)) {
+        if (ms < minMs) minMs = ms;
+        if (ms > maxMs) maxMs = ms;
+      }
     }
     for (const s of sessions) {
       const ms = Date.parse(s.lastModifiedUtc);
-      if (Number.isFinite(ms)) timestamps.push(ms);
+      if (Number.isFinite(ms)) {
+        if (ms < minMs) minMs = ms;
+        if (ms > maxMs) maxMs = ms;
+      }
     }
-    if (timestamps.length > 0) {
-      const minMs = Math.min(...timestamps) - CONVERSATION_QUOTA_BUFFER_MS;
-      const maxMs = Math.max(...timestamps) + CONVERSATION_QUOTA_BUFFER_MS;
-      quotaSnapshots = quotaSnapshots.filter((q) => isWithinBounds(q.capturedAtUtc, minMs, maxMs));
+    if (Number.isFinite(minMs) && Number.isFinite(maxMs)) {
+      quotaSnapshots = quotaSnapshots.filter((q) =>
+        isWithinBounds(q.capturedAtUtc, minMs - CONVERSATION_QUOTA_BUFFER_MS, maxMs + CONVERSATION_QUOTA_BUFFER_MS)
+      );
     } else {
       quotaSnapshots = [];
     }

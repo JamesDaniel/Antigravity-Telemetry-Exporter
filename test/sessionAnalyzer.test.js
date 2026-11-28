@@ -203,3 +203,79 @@ test('collectLocalTelemetry handles invalid last_modified_time without throwing'
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('collectLocalTelemetry performs incremental updates and prunes deleted conversations', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-inc-test-'));
+  try {
+    const rootDir = path.join(home, '.gemini', 'antigravity');
+    const convDir = path.join(rootDir, 'conversations');
+    fs.mkdirSync(convDir, { recursive: true });
+
+    const dbPath = path.join(convDir, 'conv-inc.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+    db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+      0,
+      buildGenBlob({
+        model: 'gemini-4-hydrogen', fresh: 1000, cached: 0, output: 100, thinking: 40,
+        response: 60, context: 1000, ceiling: 512000
+      })
+    );
+    db.close();
+
+    const cache = new Map();
+    const first = collectLocalTelemetry({ homeDir: home, cache });
+    assert.equal(first.turns.length, 1);
+    assert.equal(first.sessions[0].calls, 1);
+    assert.equal(cache.size, 1);
+
+    const db2 = new DatabaseSync(dbPath);
+    db2.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+      1,
+      buildGenBlob({
+        model: 'gemini-4-hydrogen', fresh: 500, cached: 900, output: 200, thinking: 50,
+        response: 150, context: 1600, ceiling: 512000
+      })
+    );
+    db2.close();
+
+    const second = collectLocalTelemetry({ homeDir: home, cache });
+    assert.equal(second.turns.length, 2);
+    assert.equal(second.sessions[0].calls, 2);
+    assert.equal(second.sessions[0].totalNonCachedInput, 1500);
+    assert.equal(second.sessions[0].totalCachedInput, 900);
+
+    fs.unlinkSync(dbPath);
+    const third = collectLocalTelemetry({ homeDir: home, cache });
+    assert.equal(third.sessions.length, 0);
+    assert.equal(cache.size, 0);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('extractSessionActivity isolates read vs write paths within the same step and skips URLs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-mixed-act-'));
+  try {
+    const dbPath = path.join(dir, 'mixed.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB);');
+    const mixedPayload = JSON.stringify([
+      { tool: 'read_file', Path: '/repo/src/a.js' },
+      { tool: 'edit_file', TargetFile: '/repo/src/b.js' },
+      { tool: 'read_file', Path: 'https://example.com/docs' }
+    ]);
+    db.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)').run(
+      0,
+      15,
+      Buffer.from(mixedPayload)
+    );
+    db.close();
+
+    const act = extractSessionActivity(dbPath);
+    assert.equal(act.filesReadCount, 1);
+    assert.equal(act.filesModifiedCount, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

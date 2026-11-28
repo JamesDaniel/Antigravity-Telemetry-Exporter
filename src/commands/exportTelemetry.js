@@ -31,8 +31,12 @@ function formatShortDate(iso) {
  */
 async function execute({ logger, collector }, argOptions = {}) {
   const settings = getSettings();
-  collector.refreshLocal(false);
-  const snapshot = collector.getSnapshot();
+  collector.refreshLocal(true);
+  let snapshot = collector.getSnapshot();
+  if (settings.enableQuotaPolling && (!snapshot.quota || !snapshot.quota.isLive)) {
+    await collector.refreshQuota();
+    snapshot = collector.getSnapshot();
+  }
 
   const isProgrammatic = Boolean(
     argOptions &&

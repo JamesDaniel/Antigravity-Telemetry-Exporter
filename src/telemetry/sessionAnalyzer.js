@@ -69,29 +69,25 @@ function getLatestDbMtimeMs(dbPath, stat) {
   return latest;
 }
 
-/**
- * Analyzes a single conversation database into normalized per-turn and session metrics.
- * Retains per-turn `modelName` so mid-session model switches align with BigQuery billing SKUs.
- *
- * @param {{
- *   dbPath: string,
- *   conversationId: string,
- *   source: string,
- *   rootDir: string,
- *   summary?: Record<string, any> | null,
- *   resolveTurnTimestamp?: (conversationId: string, turnIdx: number, fallbackIso: string) => { observedAtUtc: string, timestampSource: string }
- * }} params
- */
-function analyzeConversationDb(params) {
-  const { dbPath, conversationId, source, rootDir, summary, resolveTurnTimestamp } = params;
-  const genResult = readGenMetadataRows(dbPath);
-  if (!genResult) return { status: 'error', result: null };
-  if (genResult.rows.length === 0) return { status: 'empty', result: null };
+function cmpStr(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
-  const stat = fs.statSync(dbPath);
-  const latestMtimeMs = getLatestDbMtimeMs(dbPath, stat);
-  const fallbackIso = safeParseIso(summary && summary.last_modified_time, latestMtimeMs);
+function getSummarySignature(summary) {
+  if (!summary) return '';
+  return [
+    summary.last_modified_time || '',
+    summary.title || '',
+    summary.preview || '',
+    summary.workspace_uris || '',
+    summary.parent_conversation_id || '',
+    summary.nesting_depth ?? '',
+    summary.agent_name || '',
+    summary.raw_summary_hex || ''
+  ].join('\0');
+}
 
+function resolveSessionMetadata(dbPath, summary) {
   let workspaceInfo = summary && summary.workspace_uris
     ? parseWorkspaceInfo(summary.workspace_uris)
     : { workspacePaths: [], workspaceName: '' };
@@ -111,18 +107,106 @@ function analyzeConversationDb(params) {
     (summary && summary.agent_name) || '';
   const title = (summary && (summary.title || summary.preview)) || '';
 
-  let lastKnownModel = 'unknown';
-  let lastKnownCeiling = 256000;
-  let hasSeenCeiling = false;
+  return {
+    workspaceInfo,
+    parentConversationId,
+    nestingDepth,
+    isSubagent,
+    subagentRole,
+    title
+  };
+}
 
-  let totalNonCachedInput = 0;
-  let totalCachedInput = 0;
-  let totalOutput = 0;
-  let totalThinking = 0;
-  let totalResponse = 0;
-  let peakContext = 0;
+/**
+ * Analyzes a single conversation database into normalized per-turn and session metrics.
+ * Supports incremental `gen_metadata` reads when `prior` state is supplied.
+ * Retains per-turn `modelName` so mid-session model switches align with BigQuery billing SKUs.
+ *
+ * @param {{
+ *   dbPath: string,
+ *   conversationId: string,
+ *   source: string,
+ *   rootDir: string,
+ *   summary?: Record<string, any> | null,
+ *   prior?: { totalRows: number, lastIdx: number, hasSeenCeiling: boolean, result: { session: any, turns: any[] } } | null,
+ *   summaryOnlyChange?: boolean,
+ *   resolveTurnTimestamp?: (conversationId: string, turnIdx: number, fallbackIso: string) => { observedAtUtc: string, timestampSource: string }
+ * }} params
+ */
+function analyzeConversationDb(params) {
+  const { dbPath, conversationId, source, rootDir, summary, prior, summaryOnlyChange, resolveTurnTimestamp } = params;
 
-  const turns = [];
+  const stat = fs.statSync(dbPath);
+  const latestMtimeMs = getLatestDbMtimeMs(dbPath, stat);
+  const fallbackIso = safeParseIso(summary && summary.last_modified_time, latestMtimeMs);
+
+  // Fast path: only summary catalog metadata changed while DB & WAL files are unchanged
+  if (summaryOnlyChange && prior && prior.result) {
+    const meta = resolveSessionMetadata(dbPath, summary);
+    const updatedTurns = prior.result.turns.map((t) => ({
+      ...t,
+      workspace: meta.workspaceInfo.workspaceName,
+      isSubagent: meta.isSubagent
+    }));
+    const updatedSession = {
+      ...prior.result.session,
+      parentConversationId: meta.parentConversationId,
+      nestingDepth: meta.nestingDepth,
+      subagentRole: meta.subagentRole,
+      workspace: meta.workspaceInfo.workspaceName,
+      workspacePaths: meta.workspaceInfo.workspacePaths,
+      title: meta.title,
+      lastModifiedUtc: fallbackIso,
+      dbMtimeMs: latestMtimeMs
+    };
+    return {
+      status: 'ok',
+      totalRows: prior.totalRows,
+      lastIdx: prior.lastIdx,
+      hasSeenCeiling: prior.hasSeenCeiling,
+      result: { session: updatedSession, turns: updatedTurns }
+    };
+  }
+
+  let useIncremental = Boolean(prior && prior.result && typeof prior.lastIdx === 'number' && prior.lastIdx >= 0);
+  let genResult = readGenMetadataRows(dbPath, useIncremental ? prior.lastIdx : -1);
+  if (!genResult) return { status: 'error', result: null };
+
+  // Rows deleted or table rewritten with lower indices: rebuild from scratch (mirrors Antigravity-Telemetry)
+  if (useIncremental && (genResult.totalRows < prior.totalRows || genResult.maxIdx < prior.lastIdx)) {
+    useIncremental = false;
+    genResult = readGenMetadataRows(dbPath, -1);
+    if (!genResult) return { status: 'error', result: null };
+  }
+
+  if (!useIncremental && genResult.rows.length === 0) {
+    return { status: 'empty', totalRows: 0, lastIdx: -1, hasSeenCeiling: false, result: null };
+  }
+
+  const meta = resolveSessionMetadata(dbPath, summary);
+  const { workspaceInfo, parentConversationId, nestingDepth, isSubagent, subagentRole, title } = meta;
+
+  const priorSession = useIncremental ? prior.result.session : null;
+  let lastKnownModel = priorSession ? priorSession.modelName : 'unknown';
+  let lastKnownCeiling = useIncremental && prior.result.turns.length > 0
+    ? prior.result.turns[prior.result.turns.length - 1].contextCeiling
+    : 256000;
+  let hasSeenCeiling = useIncremental ? Boolean(prior.hasSeenCeiling) : false;
+
+  let totalNonCachedInput = priorSession ? priorSession.totalNonCachedInput : 0;
+  let totalCachedInput = priorSession ? priorSession.totalCachedInput : 0;
+  let totalOutput = priorSession ? priorSession.totalOutput : 0;
+  let totalThinking = priorSession ? priorSession.totalThinking : 0;
+  let totalResponse = priorSession ? priorSession.totalResponse : 0;
+  let peakContext = priorSession ? priorSession.peakContext : 0;
+
+  const turns = useIncremental
+    ? prior.result.turns.map((t) => ({
+      ...t,
+      workspace: workspaceInfo.workspaceName,
+      isSubagent
+    }))
+    : [];
 
   for (const row of genResult.rows) {
     const decoded = decodeGenMetadata(row.data);
@@ -171,7 +255,9 @@ function analyzeConversationDb(params) {
     });
   }
 
-  if (turns.length === 0) return { status: 'empty', result: null };
+  if (turns.length === 0) {
+    return { status: 'empty', totalRows: genResult.totalRows, lastIdx: genResult.maxIdx, hasSeenCeiling, result: null };
+  }
 
   const compactionsCount = reconcileCompactions(turns);
   const activity = extractSessionActivity(dbPath, { rootDir, conversationId });
@@ -206,7 +292,13 @@ function analyzeConversationDb(params) {
     ...activity
   };
 
-  return { status: 'ok', result: { session, turns } };
+  return {
+    status: 'ok',
+    totalRows: genResult.totalRows,
+    lastIdx: genResult.maxIdx,
+    hasSeenCeiling,
+    result: { session, turns }
+  };
 }
 
 /**
@@ -216,7 +308,7 @@ function analyzeConversationDb(params) {
  * @param {{
  *   dataSource?: string,
  *   homeDir?: string,
- *   cache?: Map<string, { sig: string, result: { session: any, turns: any[] } }>,
+ *   cache?: Map<string, { sig: string, dbSig?: string, totalRows?: number, lastIdx?: number, hasSeenCeiling?: boolean, result: { session: any, turns: any[] } | null }>,
  *   resolveTurnTimestamp?: (conversationId: string, turnIdx: number, fallbackIso: string) => { observedAtUtc: string, timestampSource: string }
  * }} [options]
  */
@@ -230,6 +322,8 @@ function collectLocalTelemetry(options = {}) {
   }
   const sessions = [];
   const turns = [];
+  const scannedRootIds = new Set();
+  const seenCacheKeys = new Set();
 
   for (const root of roots) {
     if (!fs.existsSync(root.convDir)) continue;
@@ -263,6 +357,7 @@ function collectLocalTelemetry(options = {}) {
     let entries = [];
     try {
       entries = fs.readdirSync(root.convDir).filter((f) => f.endsWith('.db'));
+      scannedRootIds.add(root.id);
     } catch {
       continue;
     }
@@ -279,26 +374,38 @@ function collectLocalTelemetry(options = {}) {
 
       const walSig = getWalSignature(dbPath);
       const summary = summaryMap.get(conversationId) || null;
-      const summarySig = summary ? `${summary.last_modified_time || ''}:${summary.title || ''}` : '';
+      const summarySig = getSummarySignature(summary);
+      const dbSig = `${stat.mtimeMs}:${stat.size}:${walSig}`;
       const cacheKey = `${root.id}:${conversationId}`;
-      const sig = `${stat.mtimeMs}:${stat.size}:${walSig}:${summarySig}`;
+      const sig = `${dbSig}:${summarySig}`;
+      seenCacheKeys.add(cacheKey);
 
       let analyzed;
       const cached = cache.get(cacheKey);
       if (cached && cached.sig === sig) {
         analyzed = cached.result;
       } else {
+        const summaryOnlyChange = Boolean(cached && cached.dbSig === dbSig && cached.result);
         const outcome = analyzeConversationDb({
           dbPath,
           conversationId,
           source: root.id,
           rootDir: root.rootDir,
           summary,
+          prior: cached && cached.result ? cached : null,
+          summaryOnlyChange,
           resolveTurnTimestamp: options.resolveTurnTimestamp
         });
         if (outcome.status === 'ok' || outcome.status === 'empty') {
           analyzed = outcome.result;
-          cache.set(cacheKey, { sig, result: analyzed });
+          cache.set(cacheKey, {
+            sig,
+            dbSig,
+            totalRows: outcome.totalRows,
+            lastIdx: outcome.lastIdx,
+            hasSeenCeiling: outcome.hasSeenCeiling,
+            result: analyzed
+          });
         } else {
           // Transient SQLite lock/error: retain previous cached result if any and retry next cycle
           analyzed = cached ? cached.result : null;
@@ -314,10 +421,19 @@ function collectLocalTelemetry(options = {}) {
     }
   }
 
-  sessions.sort((a, b) => b.lastModifiedUtc.localeCompare(a.lastModifiedUtc));
+  // Drop cache entries for conversations deleted from scanned roots
+  for (const key of cache.keys()) {
+    const colonIdx = key.indexOf(':');
+    const rootId = colonIdx >= 0 ? key.slice(0, colonIdx) : '';
+    if (scannedRootIds.has(rootId) && !seenCacheKeys.has(key)) {
+      cache.delete(key);
+    }
+  }
+
+  sessions.sort((a, b) => cmpStr(b.lastModifiedUtc, a.lastModifiedUtc));
   turns.sort((a, b) =>
-    a.observedAtUtc.localeCompare(b.observedAtUtc) ||
-    a.conversationId.localeCompare(b.conversationId) ||
+    cmpStr(a.observedAtUtc, b.observedAtUtc) ||
+    cmpStr(a.conversationId, b.conversationId) ||
     a.turnIdx - b.turnIdx
   );
 

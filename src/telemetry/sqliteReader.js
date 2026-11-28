@@ -14,6 +14,7 @@ const { execFileSync } = require('child_process');
 let nodeSqliteModule = undefined;
 let customSqlitePath = null;
 let cachedSqliteBin = undefined;
+const cliModeByBin = new Map();
 
 function getNodeSqlite() {
   if (nodeSqliteModule !== undefined) return nodeSqliteModule;
@@ -121,28 +122,35 @@ function queryRowsViaCli(bin, dbPath, renderedSql) {
     stdio: ['pipe', 'pipe', 'pipe']
   };
 
-  // 1. Modern sqlite3: -readonly -json
-  // 2. Intermediate sqlite3 (only if -readonly is unsupported): -json
-  try {
-    const stdout = execFileSync(bin, ['-readonly', '-json', dbPath, renderedSql], execOpts);
-    const trimmed = stdout.trim();
-    return trimmed ? JSON.parse(trimmed) : [];
-  } catch (err) {
-    const stderr = String((err && err.stderr) || '');
-    const isUnknownOption = /unknown option/i.test(stderr);
-    if (!isUnknownOption) {
-      throw err;
+  const mode = cliModeByBin.get(bin);
+
+  if (!mode || mode === 'readonly-json') {
+    try {
+      const stdout = execFileSync(bin, ['-readonly', '-json', dbPath, renderedSql], execOpts);
+      cliModeByBin.set(bin, 'readonly-json');
+      const trimmed = stdout.trim();
+      return trimmed ? JSON.parse(trimmed) : [];
+    } catch (err) {
+      if (mode === 'readonly-json') throw err;
+      const stderr = String((err && err.stderr) || '');
+      if (!/unknown option/i.test(stderr)) {
+        throw err;
+      }
     }
   }
 
-  try {
-    const stdout = execFileSync(bin, ['-json', dbPath, renderedSql], execOpts);
-    const trimmed = stdout.trim();
-    return trimmed ? JSON.parse(trimmed) : [];
-  } catch (err) {
-    const stderr = String((err && err.stderr) || '');
-    if (!/unknown option/i.test(stderr)) {
-      throw err;
+  if (!mode || mode === 'json') {
+    try {
+      const stdout = execFileSync(bin, ['-json', dbPath, renderedSql], execOpts);
+      cliModeByBin.set(bin, 'json');
+      const trimmed = stdout.trim();
+      return trimmed ? JSON.parse(trimmed) : [];
+    } catch (err) {
+      if (mode === 'json') throw err;
+      const stderr = String((err && err.stderr) || '');
+      if (!/unknown option/i.test(stderr)) {
+        throw err;
+      }
     }
   }
 
@@ -152,6 +160,7 @@ function queryRowsViaCli(bin, dbPath, renderedSql) {
     ['-header', '-separator', CLI_COL_SEP, dbPath, renderedSql],
     execOpts
   );
+  cliModeByBin.set(bin, 'delimited');
   return parseDelimitedCliOutput(stdout, CLI_COL_SEP);
 }
 
@@ -276,12 +285,51 @@ function readConversationSummaries(summariesDbPath) {
 function readGenMetadataRows(dbPath, afterIdx = -1) {
   if (!dbPath || !fs.existsSync(dbPath)) return null;
   try {
-    const stats = queryRows(
-      dbPath,
-      'SELECT COUNT(*) AS cnt, COALESCE(MAX(idx), -1) AS maxIdx FROM gen_metadata'
-    );
-    const totalRows = Number((stats[0] && stats[0].cnt) || 0);
-    const maxIdx = Number(stats[0] && stats[0].maxIdx !== undefined ? stats[0].maxIdx : -1);
+    const sqlite = getNodeSqlite();
+    if (sqlite && sqlite.DatabaseSync) {
+      const db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+      try {
+        let totalRows = 0;
+        let maxIdx = -1;
+        if (afterIdx >= 0) {
+          const stats = db.prepare('SELECT COUNT(*) AS cnt, COALESCE(MAX(idx), -1) AS maxIdx FROM gen_metadata').all();
+          totalRows = Number((stats[0] && stats[0].cnt) || 0);
+          maxIdx = Number(stats[0] && stats[0].maxIdx !== undefined ? stats[0].maxIdx : -1);
+        }
+
+        const rawRows = afterIdx >= 0
+          ? db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC').all(afterIdx)
+          : db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
+
+        const rows = [];
+        for (const r of rawRows) {
+          const idx = Number(r.idx);
+          const buf = r.data && r.data.length > 0 ? Buffer.from(r.data) : null;
+          if (Number.isFinite(idx) && buf !== null) {
+            rows.push({ idx, data: buf });
+          }
+        }
+
+        if (afterIdx < 0) {
+          totalRows = rows.length;
+          maxIdx = rows.length > 0 ? rows[rows.length - 1].idx : -1;
+        }
+        return { totalRows, maxIdx, rows };
+      } finally {
+        db.close();
+      }
+    }
+
+    let totalRows = 0;
+    let maxIdx = -1;
+    if (afterIdx >= 0) {
+      const stats = queryRows(
+        dbPath,
+        'SELECT COUNT(*) AS cnt, COALESCE(MAX(idx), -1) AS maxIdx FROM gen_metadata'
+      );
+      totalRows = Number((stats[0] && stats[0].cnt) || 0);
+      maxIdx = Number(stats[0] && stats[0].maxIdx !== undefined ? stats[0].maxIdx : -1);
+    }
 
     const rawRows = afterIdx >= 0
       ? queryRows(dbPath, 'SELECT idx, hex(data) AS data_hex FROM gen_metadata WHERE idx > ? ORDER BY idx ASC', [afterIdx])
@@ -295,6 +343,11 @@ function readGenMetadataRows(dbPath, afterIdx = -1) {
         return { idx: Number(r.idx), data: buf };
       })
       .filter((r) => Number.isFinite(r.idx) && r.data !== null);
+
+    if (afterIdx < 0) {
+      totalRows = rows.length;
+      maxIdx = rows.length > 0 ? rows[rows.length - 1].idx : -1;
+    }
 
     return { totalRows, maxIdx, rows };
   } catch {

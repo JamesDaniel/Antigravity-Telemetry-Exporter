@@ -3,6 +3,17 @@ const path = require('path');
 const { queryRows } = require('./sqliteReader');
 
 const FILE_PATH_RE = /"(?:AbsolutePath|TargetFile|filePath|file_path|target_file|Path|path|File|file)":\s*"([^"]+)"/g;
+const WRITE_TOOLS = ['replace_file_content', 'write_to_file', 'edit_file', 'write_file'];
+const READ_TOOLS = ['view_file', 'read_file'];
+
+function lastToolPosition(text, toolNames) {
+  let latest = -1;
+  for (const name of toolNames) {
+    const idx = text.lastIndexOf(name);
+    if (idx > latest) latest = idx;
+  }
+  return latest;
+}
 
 function emptyActivity() {
   return {
@@ -98,9 +109,19 @@ function extractSessionActivity(dbPath, options = {}) {
       FILE_PATH_RE.lastIndex = 0;
       let match;
       while ((match = FILE_PATH_RE.exec(payload)) !== null) {
-        const normalized = path.normalize(match[1]);
-        if (isWrite) modSet.add(normalized);
-        if (isRead) readSet.add(normalized);
+        const raw = match[1].replace(/\\\\/g, '\\');
+        if (!raw || raw.startsWith('http://') || raw.startsWith('https://')) continue;
+        const normalized = path.normalize(raw);
+        if (isRead && isWrite) {
+          const prefix = payload.slice(0, match.index);
+          const lastRead = lastToolPosition(prefix, READ_TOOLS);
+          const lastWrite = lastToolPosition(prefix, WRITE_TOOLS);
+          if (lastWrite > lastRead) modSet.add(normalized);
+          else if (lastRead >= 0) readSet.add(normalized);
+        } else {
+          if (isWrite) modSet.add(normalized);
+          if (isRead) readSet.add(normalized);
+        }
       }
     }
     activity.filesReadCount = readSet.size;
