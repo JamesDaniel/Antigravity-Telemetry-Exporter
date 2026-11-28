@@ -9,9 +9,22 @@ function installVscodeStub(overrides = {}) {
   const registeredCommands = new Map();
   const loggedLines = [];
   const infoMessages = [];
+  const statusBarItems = [];
   const configStore = new Map(Object.entries(overrides.config || {}));
 
+  class MarkdownString {
+    constructor(value = '') {
+      this.value = value;
+      this.isTrusted = false;
+    }
+  }
+
   const vscodeStub = {
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    MarkdownString,
+    Uri: {
+      file: (fsPath) => ({ fsPath })
+    },
     window: {
       createOutputChannel: (name) => ({
         name,
@@ -19,10 +32,32 @@ function installVscodeStub(overrides = {}) {
         show: () => {},
         dispose: () => {}
       }),
+      createStatusBarItem: (alignment, priority) => {
+        const item = {
+          alignment,
+          priority,
+          text: '',
+          tooltip: undefined,
+          command: undefined,
+          visible: false,
+          show() { this.visible = true; },
+          hide() { this.visible = false; },
+          dispose() { this.visible = false; }
+        };
+        statusBarItems.push(item);
+        return item;
+      },
       showInformationMessage: (msg) => {
         infoMessages.push(msg);
         return Promise.resolve(undefined);
-      }
+      },
+      showQuickPick: (items) => {
+        if (overrides.quickPickResult !== undefined) {
+          return Promise.resolve(overrides.quickPickResult);
+        }
+        return Promise.resolve(items[0]);
+      },
+      showOpenDialog: () => Promise.resolve(overrides.openDialogResult || undefined)
     },
     commands: {
       registerCommand: (id, handler) => {
@@ -56,6 +91,7 @@ function installVscodeStub(overrides = {}) {
     registeredCommands,
     loggedLines,
     infoMessages,
+    statusBarItems,
     restore() {
       Module._load = originalLoad;
     }

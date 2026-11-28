@@ -1,15 +1,19 @@
 const vscode = require('vscode');
 const statusCheck = require('./statusCheck');
+const exportTelemetry = require('./exportTelemetry');
+const refreshNow = require('./refreshNow');
 
 const COMMAND_DEFINITIONS = [
-  statusCheck
+  statusCheck,
+  exportTelemetry,
+  refreshNow
 ];
 
 /**
  * Registers all command modules with VS Code and pushes disposables onto context.subscriptions.
  *
  * @param {object} context
- * @param {{ logger: ReturnType<import('../utils/logger').createLogger> }} deps
+ * @param {{ logger: any, collector: any }} deps
  */
 function registerCommands(context, deps) {
   for (const def of COMMAND_DEFINITIONS) {

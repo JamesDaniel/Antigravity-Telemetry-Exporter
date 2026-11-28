@@ -17,7 +17,16 @@ test('getSettings returns default values when configuration is unset', () => {
   try {
     const { CONFIG_SECTION, getSettings } = require('../src/config/settings');
     assert.equal(CONFIG_SECTION, 'antigravityTelemetryExporter');
-    assert.deepEqual(getSettings(), { enabled: true });
+    assert.deepEqual(getSettings(), {
+      enabled: true,
+      dataSource: 'auto',
+      exportFormat: 'csv',
+      exportDirectory: '',
+      includeTitles: true,
+      enableQuotaPolling: true,
+      quotaRefreshIntervalSeconds: 60,
+      sqlitePath: ''
+    });
   } finally {
     stub.restore();
     clearConfigCache();
@@ -27,14 +36,19 @@ test('getSettings returns default values when configuration is unset', () => {
 test('getSettings reads overridden workspace configuration', () => {
   const stub = installVscodeStub({
     config: {
-      'antigravityTelemetryExporter.enabled': false
+      'antigravityTelemetryExporter.enabled': false,
+      'antigravityTelemetryExporter.exportFormat': 'json',
+      'antigravityTelemetryExporter.includeTitles': false
     }
   });
   clearConfigCache();
 
   try {
     const { getSettings } = require('../src/config/settings');
-    assert.deepEqual(getSettings(), { enabled: false });
+    const settings = getSettings();
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.exportFormat, 'json');
+    assert.equal(settings.includeTitles, false);
   } finally {
     stub.restore();
     clearConfigCache();
