@@ -39,6 +39,10 @@ Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
 - **Don't work around upstream limits:** If external systems (such as Antigravity's local SQLite databases or Language Server RPCs) return incomplete data or lack certain fields (for example, unavailable quota snapshots), export what is genuinely available rather than fabricating data or over-engineering client-side hacks. Fixes for limitations in external interfaces belong in those interfaces, not the client.
 - **Fail safely at external boundaries:** Use defensive parsing and error handling around filesystem reads, SQLite locks/schema differences, binary protobuf blobs, timestamps, and loopback RPC responses so unexpected or incomplete external input never crashes the extension.
 
+## Known Caveats
+
+- **Substring-based activity counts:** Session activity metrics in `sessions.csv` / `sessions.json` (`executed_commands`, `subagents_invoked`, `web_requests`, `analyzed_images`, `files_read_count`, `files_modified_count`) are derived by matching tool and media keywords (such as `run_command`, `invoke_subagent`, `search_web`, `read_file`, or `image/`) inside `steps.step_payload`. If those terms appear in code, file contents, or prose discussed during a chat, they can be counted as actions taken during that session even if those actions did not actually occur.
+
 ## Development
 
 ```bash
