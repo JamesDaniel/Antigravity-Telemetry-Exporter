@@ -1,9 +1,11 @@
+const path = require('path');
 const vscode = require('vscode');
 const { createLogger } = require('./utils/logger');
 const { CONFIG_SECTION, getSettings } = require('./config/settings');
 const { createTelemetryCollector } = require('./telemetry/collector');
 const { exportTelemetryBundle } = require('./exporters');
 const { createStatusBar } = require('./ui/statusBar');
+const { createDashboardPanel } = require('./ui/dashboardPanel');
 const { registerCommands } = require('./commands');
 
 let activeCollector = null;
@@ -18,6 +20,7 @@ function activate(context) {
   const logger = createLogger('Antigravity Telemetry Exporter');
   const statusBar = createStatusBar();
   const storageDir = context && context.globalStorageUri ? context.globalStorageUri.fsPath : undefined;
+  let dashboard = null;
 
   const collector = createTelemetryCollector({
     storageDir,
@@ -27,12 +30,59 @@ function activate(context) {
     onUpdate: (snapshot) => {
       if (getSettings().enabled) statusBar.update(snapshot);
       else statusBar.hide();
+      if (dashboard) dashboard.update(snapshot);
     }
   });
   activeCollector = collector;
 
-  context.subscriptions.push(logger, statusBar, collector);
-  registerCommands(context, { logger, collector });
+  function runExport(options = {}) {
+    const settings = getSettings();
+    const targetDir = options.targetDir || settings.exportDirectory;
+    if (!targetDir) {
+      throw new Error('Export target directory is required.');
+    }
+    return exportTelemetryBundle(collector.getSnapshot(), {
+      format: options.format || settings.exportFormat,
+      targetDir,
+      includeTitles: options.includeTitles !== undefined ? options.includeTitles : settings.includeTitles,
+      dateRange: options.dateRange,
+      sinceUtc: options.sinceUtc,
+      untilUtc: options.untilUtc,
+      conversationId: options.conversationId
+    });
+  }
+
+  const version = (context && context.extension && context.extension.packageJSON && context.extension.packageJSON.version) || '';
+  dashboard = createDashboardPanel({
+    extensionUri: context && context.extensionUri,
+    globalState: context && context.globalState,
+    version,
+    collector,
+    getSettings,
+    logger,
+    setDataSource: async (nextSource) => {
+      const cfg = vscode.workspace && typeof vscode.workspace.getConfiguration === 'function'
+        ? vscode.workspace.getConfiguration(CONFIG_SECTION)
+        : null;
+      if (cfg && typeof cfg.update === 'function') {
+        await cfg.update(
+          'dataSource',
+          nextSource,
+          vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : true
+        );
+      }
+      collector.restart();
+    },
+    onExport: (options) => {
+      const result = runExport(options);
+      const summary = result.written.map((w) => `${w.filename} (${w.rowCount} rows)`).join(', ');
+      logger.info(`Exported ${result.format.toUpperCase()} bundle to ${path.resolve(result.targetDir)}: ${summary}`);
+      return result;
+    }
+  });
+
+  context.subscriptions.push(logger, statusBar, dashboard, collector);
+  registerCommands(context, { logger, collector, dashboard });
 
   const RUNTIME_CONFIG_KEYS = [
     `${CONFIG_SECTION}.enabled`,
@@ -53,6 +103,7 @@ function activate(context) {
         if (!getSettings().enabled) {
           statusBar.hide();
         }
+        dashboard.update(collector.getSnapshot());
       })
     );
   }
@@ -71,22 +122,7 @@ function activate(context) {
       await collector.refreshQuota();
       return collector.getSnapshot();
     },
-    exportNow: (options) => {
-      const settings = getSettings();
-      const targetDir = (options && options.targetDir) || settings.exportDirectory;
-      if (!targetDir) {
-        throw new Error('Export target directory is required.');
-      }
-      return exportTelemetryBundle(collector.getSnapshot(), {
-        format: (options && options.format) || settings.exportFormat,
-        targetDir,
-        includeTitles: options && options.includeTitles !== undefined ? options.includeTitles : settings.includeTitles,
-        dateRange: options && options.dateRange,
-        sinceUtc: options && options.sinceUtc,
-        untilUtc: options && options.untilUtc,
-        conversationId: options && options.conversationId
-      });
-    }
+    exportNow: (options) => runExport(options)
   };
 }
 

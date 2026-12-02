@@ -1,4 +1,5 @@
 const Module = require('module');
+const path = require('path');
 
 /**
  * Installs a lightweight `vscode` module stub for dependency-free Node unit tests.
@@ -10,6 +11,7 @@ function installVscodeStub(overrides = {}) {
   const loggedLines = [];
   const infoMessages = [];
   const statusBarItems = [];
+  const webviewPanels = [];
   const configStore = new Map(Object.entries(overrides.config || {}));
 
   class MarkdownString {
@@ -21,9 +23,17 @@ function installVscodeStub(overrides = {}) {
 
   const vscodeStub = {
     StatusBarAlignment: { Left: 1, Right: 2 },
+    ViewColumn: { Active: -1, One: 1 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
     MarkdownString,
     Uri: {
-      file: (fsPath) => ({ fsPath })
+      file: (fsPath) => ({ fsPath }),
+      joinPath: (base, ...segments) => ({
+        fsPath: path.join((base && base.fsPath) || '', ...segments),
+        toString() {
+          return `vscode-webview://${this.fsPath}`;
+        }
+      })
     },
     window: {
       createOutputChannel: (name) => ({
@@ -47,6 +57,66 @@ function installVscodeStub(overrides = {}) {
         };
         statusBarItems.push(item);
         return item;
+      },
+      createWebviewPanel: (viewType, title, showOptions, options) => {
+        const messageHandlers = [];
+        const viewStateHandlers = [];
+        const disposeHandlers = [];
+        const postedMessages = [];
+        const panel = {
+          viewType,
+          title,
+          showOptions,
+          options,
+          visible: true,
+          revealCalls: 0,
+          postedMessages,
+          webview: {
+            cspSource: 'vscode-webview:',
+            html: '',
+            asWebviewUri: (uri) => ({
+              fsPath: uri.fsPath,
+              toString: () => `vscode-webview://${uri.fsPath}`
+            }),
+            postMessage: (msg) => {
+              postedMessages.push(msg);
+              return Promise.resolve(true);
+            },
+            onDidReceiveMessage: (fn) => {
+              messageHandlers.push(fn);
+              return { dispose: () => {} };
+            }
+          },
+          _emitMessage: async (msg) => {
+            for (const fn of messageHandlers) {
+              await fn(msg);
+            }
+          },
+          _emitViewState: (visible) => {
+            panel.visible = visible;
+            for (const fn of viewStateHandlers) {
+              fn({ webviewPanel: panel });
+            }
+          },
+          reveal: () => {
+            panel.revealCalls++;
+            panel.visible = true;
+          },
+          onDidChangeViewState: (fn) => {
+            viewStateHandlers.push(fn);
+            return { dispose: () => {} };
+          },
+          onDidDispose: (fn) => {
+            disposeHandlers.push(fn);
+            return { dispose: () => {} };
+          },
+          dispose: () => {
+            panel.visible = false;
+            for (const fn of disposeHandlers) fn();
+          }
+        };
+        webviewPanels.push(panel);
+        return panel;
       },
       showInformationMessage: (msg) => {
         infoMessages.push(msg);
@@ -73,6 +143,10 @@ function installVscodeStub(overrides = {}) {
           if (configStore.has(fullKey)) return configStore.get(fullKey);
           if (configStore.has(key)) return configStore.get(key);
           return defaultValue;
+        },
+        update: (key, value) => {
+          configStore.set(`${section}.${key}`, value);
+          return Promise.resolve();
         }
       })
     },
@@ -93,6 +167,7 @@ function installVscodeStub(overrides = {}) {
     loggedLines,
     infoMessages,
     statusBarItems,
+    webviewPanels,
     restore() {
       Module._load = originalLoad;
     }

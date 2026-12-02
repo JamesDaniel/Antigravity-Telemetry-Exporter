@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity Telemetry Exporter</title>
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src {{cspSource}} data:;"
+  />
+  <link rel="stylesheet" href="{{cssUri}}" />
+</head>
+<body>
+  <div class="container">
+    <!-- Top Header -->
+    <header class="card header-card">
+      <div class="header-main">
+        <div class="brand">
+          {{iconHtml}}
+          <div class="brand-text">
+            <div class="title-row">
+              <h1>Antigravity Telemetry Exporter</h1>
+              <span class="badge badge-version">v{{version}}</span>
+              <span id="liveBadge" class="badge badge-live">
+                <span class="dot"></span>
+                <span id="liveBadgeText">Live</span>
+              </span>
+            </div>
+            <p id="headerSub" class="muted subtext">Indexing local telemetry...</p>
+          </div>
+        </div>
+
+        <div class="header-controls">
+          <label class="inline-control" for="sourceSelect">
+            <span class="muted">Source:</span>
+            <select id="sourceSelect" class="select-input" title="Local Antigravity data source">
+              <option value="auto">Auto</option>
+              <option value="all">All</option>
+              <option value="ide">IDE</option>
+              <option value="cli">CLI</option>
+            </select>
+          </label>
+          <button id="refreshBtn" class="btn btn-secondary" type="button" title="Refresh local telemetry and live quota">
+            <span id="refreshBtnText">Refresh</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Export Card -->
+    <section class="card section-card">
+      <div class="section-header">
+        <h2>Export Telemetry Bundle</h2>
+        <span class="muted small-text">3 files: turns, sessions, quota_snapshots</span>
+      </div>
+
+      <div class="export-form">
+        <div class="form-row">
+          <div class="field">
+            <label for="exportScope">Scope</label>
+            <select id="exportScope" class="select-input">
+              <option value="all">All Conversations</option>
+              <option value="conversation">Single Conversation (+ Subagents)</option>
+            </select>
+          </div>
+
+          <div id="dateField" class="field">
+            <label for="exportDate">Date (filters list &amp; export)</label>
+            <div class="date-picker-row">
+              <input id="exportDate" class="text-input date-input" type="date" />
+              <button id="todayDateBtn" class="btn btn-secondary btn-sm" type="button" title="Select today">Today</button>
+              <button id="clearDateBtn" class="btn btn-secondary btn-sm" type="button" title="Clear date filter (show all)">All</button>
+            </div>
+          </div>
+
+          <div id="conversationField" class="field hidden">
+            <label for="exportConversation">Conversation</label>
+            <select id="exportConversation" class="select-input"></select>
+          </div>
+
+          <div class="field field-sm">
+            <label for="exportFormat">Format</label>
+            <select id="exportFormat" class="select-input">
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="conversationCostBox" class="cost-box hidden">
+          <div class="cost-header">
+            <div>
+              <div class="cost-title">Pay-as-you-go Price Estimate</div>
+              <div class="muted small-text">Estimated pay-as-you-go cost per 1M tokens (includes subagents &amp; model switches)</div>
+            </div>
+            <div class="cost-header-right">
+              <select id="currencySelect" class="select-input select-sm" title="Currency">
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+                <option value="GBP">GBP (£)</option>
+              </select>
+              <span id="convTotalCost" class="cost-total">--</span>
+            </div>
+          </div>
+
+          <div class="cost-table-wrap">
+            <table class="cost-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th class="num">Input / 1M</th>
+                  <th class="num">Cached / 1M</th>
+                  <th class="num">Output / 1M</th>
+                  <th class="num">Est. Cost</th>
+                </tr>
+              </thead>
+              <tbody id="convModelsTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="cost-footer">
+            <div class="cost-status-stack">
+              <span id="pricingStatusText" class="muted small-text">Defaults from export-example · edit any price above</span>
+              <span id="fxStatusText" class="muted small-text hidden"></span>
+            </div>
+            <div class="cost-actions">
+              <button id="fetchRemotePricesBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch public USD pay-as-you-go prices from LiteLLM (GitHub) or OpenRouter without an API key">Fetch Free Prices</button>
+              <button id="fetchFxBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch ECB reference FX rates (USD to EUR/GBP) to convert prices between currencies">Fetch FX Rate</button>
+              <button id="resetPricingBtn" class="btn btn-secondary btn-sm" type="button" title="Reset model prices to built-in export-example defaults">Reset Defaults</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row form-row-actions">
+          <div class="folder-picker">
+            <span class="muted small-text">Output Folder:</span>
+            <code id="exportDirValue" class="path-pill">Prompt on export</code>
+            <button id="browseDirBtn" class="btn btn-secondary btn-sm" type="button">Browse...</button>
+          </div>
+
+          <button id="exportBtn" class="btn btn-primary" type="button">Export Telemetry</button>
+        </div>
+
+        <div id="exportFeedback" class="feedback hidden" role="status"></div>
+      </div>
+    </section>
+
+    <!-- Recent Sessions -->
+    <section class="card section-card">
+      <div class="section-header">
+        <h2>Recent Conversations (<span id="sessionsCountLabel">0</span>)</h2>
+        <input
+          id="sessionFilterInput"
+          class="text-input"
+          type="search"
+          placeholder="Filter by title, workspace, model..."
+        />
+      </div>
+
+      <div class="table-wrap">
+        <table class="sessions-table">
+          <thead>
+            <tr>
+              <th>Conversation</th>
+              <th>Source</th>
+              <th>Model</th>
+              <th>Last Active</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="sessionsTbody">
+            <tr>
+              <td colspan="5" class="empty-cell muted">No conversations indexed yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
+</body>
+</html>

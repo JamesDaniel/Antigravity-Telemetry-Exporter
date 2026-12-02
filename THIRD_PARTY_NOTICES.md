@@ -51,7 +51,8 @@ SOFTWARE.
   - `src/telemetry/activityReader.js` (adapted from `telemetryReader.js`)
   - `src/telemetry/sessionAnalyzer.js` (adapted from `telemetryReader.js`)
   - `src/telemetry/watchers.js` (adapted from `extension.js`)
-  - `src/ui/statusBar.js` (diff-checked status bar pattern adapted from `extension.js`)
+  - `src/ui/statusBar.js` (status bar item pattern adapted from `extension.js`)
+  - `src/ui/dashboardPanel.js` and `src/ui/webview/*` (webview panel, nonce CSP, and `postMessage` update pattern adapted from `extension.js` / `dashboardHtml.js`)
 
 ```text
 MIT License

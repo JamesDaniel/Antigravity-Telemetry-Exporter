@@ -40,12 +40,19 @@ test('activate registers commands, status bar, public API, and exports 3-file CS
 
     assert.ok(api && typeof api.getSnapshot === 'function');
     assert.ok(typeof api.exportNow === 'function');
+    assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.openDashboard'));
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.statusCheck'));
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.exportTelemetry'));
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.refreshNow'));
     assert.equal(stub.statusBarItems.length, 1);
     assert.equal(stub.statusBarItems[0].visible, true);
     assert.equal(stub.statusBarItems[0].showCalls, 1);
+    assert.equal(stub.statusBarItems[0].command, 'antigravityTelemetryExporter.openDashboard');
+    assert.equal(stub.statusBarItems[0].tooltip, undefined);
+
+    stub.registeredCommands.get('antigravityTelemetryExporter.openDashboard')();
+    assert.equal(stub.webviewPanels.length, 1);
+    assert.ok(stub.webviewPanels[0].webview.html.includes('Antigravity Telemetry Exporter'));
 
     stub.registeredCommands.get('antigravityTelemetryExporter.statusCheck')();
     assert.ok(stub.infoMessages[0].includes('Antigravity Telemetry Exporter is ready'));

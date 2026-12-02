@@ -42,6 +42,10 @@
   "contributes": {
     "commands": [
       {
+        "command": "antigravityTelemetryExporter.openDashboard",
+        "title": "Antigravity Telemetry Exporter: Open Dashboard"
+      },
+      {
         "command": "antigravityTelemetryExporter.exportTelemetry",
         "title": "Antigravity Telemetry Exporter: Export Telemetry"
       },

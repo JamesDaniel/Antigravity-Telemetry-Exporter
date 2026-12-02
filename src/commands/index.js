@@ -2,11 +2,13 @@ const vscode = require('vscode');
 const statusCheck = require('./statusCheck');
 const exportTelemetry = require('./exportTelemetry');
 const refreshNow = require('./refreshNow');
+const openDashboard = require('./openDashboard');
 
 const COMMAND_DEFINITIONS = [
   statusCheck,
   exportTelemetry,
-  refreshNow
+  refreshNow,
+  openDashboard
 ];
 
 /**
