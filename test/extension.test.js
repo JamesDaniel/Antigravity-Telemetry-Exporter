@@ -13,12 +13,11 @@ function clearSrcCache() {
   }
 }
 
-test('activate registers commands, status bar, public API, and exports 3-file CSV/JSON bundles', async () => {
+test('activate registers commands, status bar, public API, and exports 2-file CSV/JSON bundles', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ext-test-'));
   const exportDir = path.join(tempDir, 'out');
   const stub = installVscodeStub({
     config: {
-      'antigravityTelemetryExporter.enableQuotaPolling': false,
       'antigravityTelemetryExporter.exportDirectory': exportDir
     }
   });
@@ -40,6 +39,7 @@ test('activate registers commands, status bar, public API, and exports 3-file CS
 
     assert.ok(api && typeof api.getSnapshot === 'function');
     assert.ok(typeof api.exportNow === 'function');
+    assert.equal(api.getSnapshot().hasFullHistory, false);
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.openDashboard'));
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.statusCheck'));
     assert.ok(stub.registeredCommands.has('antigravityTelemetryExporter.exportTelemetry'));
@@ -54,23 +54,33 @@ test('activate registers commands, status bar, public API, and exports 3-file CS
     assert.equal(stub.webviewPanels.length, 1);
     assert.ok(stub.webviewPanels[0].webview.html.includes('Antigravity Telemetry Exporter'));
 
+    const panel = stub.webviewPanels[0];
+    await panel._emitMessage({ command: 'ready' });
+    assert.equal(panel.postedMessages.at(-1).data.hasFullHistory, false);
+
     stub.registeredCommands.get('antigravityTelemetryExporter.statusCheck')();
     assert.ok(stub.infoMessages[0].includes('Antigravity Telemetry Exporter is ready'));
+    assert.ok(stub.infoMessages[0].includes('recent only'));
+
+    await panel._emitMessage({ command: 'loadAllData' });
+    assert.equal(panel.postedMessages.at(-1).data.hasFullHistory, true);
+    assert.equal(api.getSnapshot().hasFullHistory, true);
+
+    await stub.registeredCommands.get('antigravityTelemetryExporter.refreshNow')();
+    assert.equal(panel.postedMessages.at(-1).data.hasFullHistory, true);
 
     const csvResult = await stub.registeredCommands.get('antigravityTelemetryExporter.exportTelemetry')({
       format: 'csv',
       targetDir: exportDir
     });
-    assert.equal(csvResult.written.length, 3);
+    assert.equal(csvResult.written.length, 2);
     assert.ok(fs.existsSync(path.join(exportDir, 'turns.csv')));
     assert.ok(fs.existsSync(path.join(exportDir, 'sessions.csv')));
-    assert.ok(fs.existsSync(path.join(exportDir, 'quota_snapshots.csv')));
 
     const jsonResult = api.exportNow({ format: 'json', targetDir: exportDir });
-    assert.equal(jsonResult.written.length, 3);
+    assert.equal(jsonResult.written.length, 2);
     assert.ok(fs.existsSync(path.join(exportDir, 'turns.json')));
     assert.ok(fs.existsSync(path.join(exportDir, 'sessions.json')));
-    assert.ok(fs.existsSync(path.join(exportDir, 'quota_snapshots.json')));
 
     assert.doesNotThrow(() => deactivate());
   } finally {

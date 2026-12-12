@@ -40,7 +40,10 @@
               <option value="cli">CLI</option>
             </select>
           </label>
-          <button id="refreshBtn" class="btn btn-secondary" type="button" title="Refresh local telemetry and live quota">
+          <button id="loadAllBtn" class="btn btn-secondary" type="button" title="Scan and load full local conversation history">
+            <span id="loadAllBtnText">Load All Data</span>
+          </button>
+          <button id="refreshBtn" class="btn btn-secondary" type="button" title="Refresh local telemetry">
             <span id="refreshBtnText">Refresh</span>
           </button>
         </div>
@@ -51,7 +54,7 @@
     <section class="card section-card">
       <div class="section-header">
         <h2>Export Telemetry Bundle</h2>
-        <span class="muted small-text">3 files: turns, sessions, quota_snapshots</span>
+        <span class="muted small-text">2 files: turns, sessions</span>
       </div>
 
       <div class="export-form">

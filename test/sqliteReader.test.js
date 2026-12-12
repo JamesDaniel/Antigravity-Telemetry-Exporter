@@ -5,9 +5,6 @@ const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const {
-  getSqliteBinary,
-  parseDelimitedCliOutput,
-  queryRowsViaCli,
   getWalSignature,
   readConversationSummaries,
   readGenMetadataRows,
@@ -104,33 +101,21 @@ test('readGenMetadataRows supports full and incremental reads plus WAL signature
   }
 });
 
-test('parseDelimitedCliOutput and queryRowsViaCli handle hex BLOBs cleanly without raw binary columns', () => {
-  const parsed = parseDelimitedCliOutput(
-    'idx---AGCOL---data_hex\n0---AGCOL---0A0101\n1---AGCOL---0A0102\n'
-  );
-  assert.deepEqual(parsed, [
-    { idx: '0', data_hex: '0A0101' },
-    { idx: '1', data_hex: '0A0102' }
-  ]);
-  assert.deepEqual(parseDelimitedCliOutput(''), []);
-
-  const bin = getSqliteBinary();
-  if (!bin) return;
-
-  const dir = makeTempDir();
+test('getNodeSqlite throws consistently on repeated calls when node:sqlite is unavailable', () => {
+  const Module = require('module');
+  const origLoad = Module._load;
+  const readerPath = require.resolve('../src/telemetry/sqliteReader');
+  delete require.cache[readerPath];
+  Module._load = function (request, ...rest) {
+    if (request === 'node:sqlite') throw new Error('Cannot find module node:sqlite');
+    return origLoad.call(this, request, ...rest);
+  };
   try {
-    const dbPath = path.join(dir, 'cli-blob.db');
-    const db = new DatabaseSync(dbPath);
-    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
-    // Binary bytes that are NOT valid UTF-8
-    db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(0, Buffer.from([0xff, 0x00, 0xfe, 0x80]));
-    db.close();
-
-    const rows = queryRowsViaCli(bin, dbPath, 'SELECT idx, hex(data) AS data_hex FROM gen_metadata ORDER BY idx ASC');
-    assert.equal(rows.length, 1);
-    assert.equal(Number(rows[0].idx), 0);
-    assert.equal(rows[0].data_hex, 'FF00FE80');
+    const { getNodeSqlite } = require('../src/telemetry/sqliteReader');
+    assert.throws(() => getNodeSqlite(), /node:sqlite is unavailable/);
+    assert.throws(() => getNodeSqlite(), /node:sqlite is unavailable/);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    Module._load = origLoad;
+    delete require.cache[readerPath];
   }
 });

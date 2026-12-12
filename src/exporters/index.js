@@ -4,7 +4,7 @@ const { writeExportBundle } = require('./fileSink');
 const { filterSnapshot } = require('./filter');
 
 /**
- * Formats and writes the 3-file telemetry export bundle (`turns`, `sessions`, `quota_snapshots`)
+ * Formats and writes the 2-file telemetry export bundle (`turns`, `sessions`)
  * in either CSV or JSON format, with optional date-range and single-conversation filtering.
  *
  * @param {object} snapshot

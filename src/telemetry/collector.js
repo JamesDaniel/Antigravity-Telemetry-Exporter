@@ -1,22 +1,18 @@
 const os = require('os');
 const path = require('path');
-const { setCustomSqlitePath } = require('./sqliteReader');
 const { collectLocalTelemetry } = require('./sessionAnalyzer');
 const { createTurnTimestampStore } = require('./turnTimestampStore');
 const { createTelemetryWatchers } = require('./watchers');
-const { createQuotaClient } = require('./quotaClient');
-const { createQuotaStore } = require('./quotaStore');
 
 const LIVE_RECENCY_WINDOW_MS = 5 * 60 * 1000;
 const MAX_LIVE_NEW_TURNS_PER_CONVERSATION = 10;
 
 /**
  * Coordinates local SQLite/Protobuf collection, real-time turn timestamping,
- * filesystem watchers, and live Language Server quota snapshots.
+ * and filesystem watchers.
  *
  * @param {{
  *   storageDir?: string,
- *   globalState?: { get: (k: string) => any, update: (k: string, v: any) => any },
  *   getSettings: () => any,
  *   logger: { info: (m: string) => void, warn: (m: string) => void, error: (m: string) => void },
  *   onUpdate?: (snapshot: any) => void
@@ -26,19 +22,16 @@ function createTelemetryCollector(deps) {
   const storageDir = deps.storageDir || path.join(os.tmpdir(), 'antigravity-telemetry-exporter');
   const analysisCache = new Map();
   const seenTurnKeys = new Set();
+  const baselinedConversations = new Set();
 
-  const turnTimestampStore = createTurnTimestampStore(storageDir);
-  const quotaStore = createQuotaStore(storageDir);
-  const quotaClient = createQuotaClient({ globalState: deps.globalState });
+  const turnTimestampStore = createTurnTimestampStore(storageDir, { lazy: true });
 
   let watchers = null;
-  let quotaTimer = null;
   let initialized = false;
+  let hasFullHistory = false;
   let refreshing = false;
-  let refreshingQuota = false;
   let disposed = false;
   let lastLocal = { collectedAtUtc: new Date().toISOString(), roots: [], sessions: [], turns: [] };
-  let lastQuota = { isLive: false, capturedAtUtc: '', buckets: [], availableModels: [] };
 
   function notify() {
     if (disposed) return;
@@ -48,20 +41,21 @@ function createTelemetryCollector(deps) {
         roots: lastLocal.roots,
         sessions: lastLocal.sessions,
         turns: lastLocal.turns,
-        quota: lastQuota
+        hasFullHistory
       });
     }
   }
 
-  function refreshLocal(markNewTurnsLive = false) {
+  function refreshLocal(markNewTurnsLive = false, scanOptions = {}) {
     if (disposed || refreshing) return lastLocal;
     refreshing = true;
     try {
       const settings = deps.getSettings();
-      setCustomSqlitePath(settings.sqlitePath || '');
-
+      const isFullScan = !scanOptions.minMtimeMs && !scanOptions.conversationIds;
       const res = collectLocalTelemetry({
         dataSource: settings.dataSource,
+        minMtimeMs: scanOptions.minMtimeMs,
+        conversationIds: scanOptions.conversationIds,
         cache: analysisCache,
         resolveTurnTimestamp: (cid, idx, fallbackIso) =>
           turnTimestampStore.resolveTurnTimestamp(cid, idx, fallbackIso)
@@ -94,9 +88,10 @@ function createTelemetryCollector(deps) {
       }
 
       for (const [cid, newTurns] of unseenByConv.entries()) {
+        const wasBaselined = baselinedConversations.has(cid);
         const lastModMs = sessionActivityMsById.get(cid);
         const isRecent = Number.isFinite(lastModMs) && lastModMs > 0 && Math.abs(nowMs - lastModMs) <= LIVE_RECENCY_WINDOW_MS;
-        if (!isRecent || newTurns.length > MAX_LIVE_NEW_TURNS_PER_CONVERSATION) {
+        if (!isRecent || newTurns.length > MAX_LIVE_NEW_TURNS_PER_CONVERSATION || (!wasBaselined && newTurns.length > 1)) {
           continue;
         }
         for (const t of newTurns) {
@@ -106,33 +101,17 @@ function createTelemetryCollector(deps) {
         }
       }
 
+      for (const s of res.sessions) {
+        baselinedConversations.add(s.conversationId);
+      }
+
       initialized = true;
+      if (isFullScan) hasFullHistory = true;
       lastLocal = res;
       notify();
       return res;
     } finally {
       refreshing = false;
-    }
-  }
-
-  async function refreshQuota() {
-    const settings = deps.getSettings();
-    if (disposed || !settings.enableQuotaPolling || refreshingQuota) return lastQuota;
-    refreshingQuota = true;
-    try {
-      const res = await quotaClient.fetchLiveQuota();
-      if (disposed) return lastQuota;
-      lastQuota = res;
-      if (res.isLive && res.buckets.length > 0) {
-        quotaStore.recordBuckets(res.buckets);
-      }
-      notify();
-      return res;
-    } catch (err) {
-      deps.logger.warn(`Quota poll failed: ${err && err.message ? err.message : String(err)}`);
-      return lastQuota;
-    } finally {
-      refreshingQuota = false;
     }
   }
 
@@ -142,20 +121,25 @@ function createTelemetryCollector(deps) {
       roots: lastLocal.roots,
       sessions: lastLocal.sessions,
       turns: lastLocal.turns,
-      quota: lastQuota,
-      quotaSnapshots: quotaStore.getCached()
+      hasFullHistory
     };
   }
 
   function stopRuntime() {
-    if (quotaTimer) {
-      clearInterval(quotaTimer);
-      quotaTimer = null;
-    }
     if (watchers) {
       watchers.dispose();
       watchers = null;
     }
+  }
+
+  function ensureRecentLoaded() {
+    if (initialized) return lastLocal;
+    return refreshLocal(false, { minMtimeMs: Date.now() - LIVE_RECENCY_WINDOW_MS });
+  }
+
+  function ensureHistoryLoaded(scanOptions = {}) {
+    if (hasFullHistory) return lastLocal;
+    return refreshLocal(false, scanOptions);
   }
 
   function start() {
@@ -164,27 +148,45 @@ function createTelemetryCollector(deps) {
     const settings = deps.getSettings();
     if (!settings.enabled) return;
 
-    const initial = refreshLocal(false);
+    // Only baseline active conversations from the last 5 minutes at startup;
+    // older history is loaded on demand when the user requests it or exports.
+    const initial = initialized
+      ? lastLocal
+      : refreshLocal(false, { minMtimeMs: Date.now() - LIVE_RECENCY_WINDOW_MS });
     watchers = createTelemetryWatchers(initial.roots, {
-      onChange: () => {
-        refreshLocal(true);
+      onChange: (event) => {
+        if (event && event.kind === 'conversation') {
+          const files = Array.isArray(event.filenames) && event.filenames.length > 0
+            ? event.filenames
+            : (event.filename ? [event.filename] : []);
+          const cids = [...new Set(files.map((f) => f.replace(/\.db(-wal|-journal)?$/, '')).filter(Boolean))];
+          if (cids.length > 0) {
+            refreshLocal(true, { conversationIds: cids });
+          } else {
+            refreshLocal(true);
+          }
+        } else if (event && event.kind === 'summaries') {
+          if (hasFullHistory) {
+            refreshLocal(true);
+          } else {
+            refreshLocal(true, { minMtimeMs: Date.now() - LIVE_RECENCY_WINDOW_MS });
+          }
+        } else {
+          refreshLocal(true);
+        }
       }
     });
-
-    if (settings.enableQuotaPolling) {
-      refreshQuota();
-      const intervalMs = Math.max(15, Number(settings.quotaRefreshIntervalSeconds) || 60) * 1000;
-      quotaTimer = setInterval(() => {
-        refreshQuota();
-      }, intervalMs);
-      if (typeof quotaTimer.unref === 'function') quotaTimer.unref();
-    }
   }
 
   function restart() {
     if (disposed) return;
     stopRuntime();
     analysisCache.clear();
+    seenTurnKeys.clear();
+    baselinedConversations.clear();
+    initialized = false;
+    hasFullHistory = false;
+    lastLocal = { collectedAtUtc: new Date().toISOString(), roots: [], sessions: [], turns: [] };
     start();
   }
 
@@ -198,9 +200,10 @@ function createTelemetryCollector(deps) {
     start,
     restart,
     refreshLocal,
-    refreshQuota,
+    ensureRecentLoaded,
+    ensureHistoryLoaded,
+    hasFullHistory: () => hasFullHistory,
     getSnapshot,
-    getQuota: () => lastQuota,
     dispose
   };
 }

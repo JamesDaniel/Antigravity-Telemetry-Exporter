@@ -30,6 +30,7 @@ test('renderDashboardHtml injects CSP nonce, asset URIs, and version without inl
     assert.ok(html.includes('href="vscode-webview://css/dashboard.css"'));
     assert.ok(html.includes('src="vscode-webview://js/dashboard.js"'));
     assert.ok(html.includes('v0.1.2'));
+    assert.ok(html.includes('id="loadAllBtn"'));
     assert.ok(html.includes('id="exportDate"') && html.includes('type="date"'));
     assert.ok(html.includes('id="conversationCostBox"'));
     assert.ok(html.includes('id="convModelsTbody"'));
@@ -103,17 +104,11 @@ test('createDashboardPanel reuses singleton panel and handles ready, refresh, se
       turns: [
         { conversationId: 'conv-1', turnIdx: 0, modelName: 'gemini-4-neon', nonCachedInput: 1000, cachedInput: 2000, outputTokens: 500 },
         { conversationId: 'sub-1', turnIdx: 1, modelName: 'gemini-3.8-flash-n', nonCachedInput: 200, cachedInput: 100, outputTokens: 50 }
-      ],
-      quota: {
-        isLive: true,
-        capturedAtUtc: '2026-12-02T20:00:00.000Z',
-        buckets: [{ pool: 'gemini', window: '5h', remainingPct: 92, resetTimeUtc: '' }]
-      },
-      quotaSnapshots: [{ pool: 'gemini', window: '5h', remainingPct: 92 }]
+      ]
     };
 
     let refreshLocalCalls = 0;
-    let refreshQuotaCalls = 0;
+    let ensureHistoryCalls = 0;
     let updatedSource = '';
     let exportCalls = [];
 
@@ -130,8 +125,9 @@ test('createDashboardPanel reuses singleton panel and handles ready, refresh, se
       version: '0.1.2',
       collector: {
         getSnapshot: () => snapshot,
-        refreshLocal: () => { refreshLocalCalls++; },
-        refreshQuota: async () => { refreshQuotaCalls++; }
+        ensureRecentLoaded: () => {},
+        ensureHistoryLoaded: () => { ensureHistoryCalls++; },
+        refreshLocal: () => { refreshLocalCalls++; }
       },
       getSettings: () => ({
         enabled: true,
@@ -213,7 +209,9 @@ test('createDashboardPanel reuses singleton panel and handles ready, refresh, se
 
     await panel1._emitMessage({ command: 'refresh' });
     assert.equal(refreshLocalCalls, 1);
-    assert.equal(refreshQuotaCalls, 1);
+
+    await panel1._emitMessage({ command: 'loadAllData' });
+    assert.equal(ensureHistoryCalls, 1);
 
     await panel1._emitMessage({ command: 'setDataSource', dataSource: 'cli' });
     assert.equal(updatedSource, 'cli');

@@ -22,12 +22,26 @@ function createTelemetryWatchers(roots, options) {
   const summaryDebounceMs = typeof options.summaryDebounceMs === 'number' ? options.summaryDebounceMs : 1000;
   const watchers = [];
   const timers = new Map();
+  const pendingFiles = new Map();
 
   function trigger(key, delayMs, payload) {
+    let fileSet = pendingFiles.get(key);
+    if (!fileSet) {
+      fileSet = new Set();
+      pendingFiles.set(key, fileSet);
+    }
+    if (payload && payload.filename) {
+      fileSet.add(payload.filename);
+    }
     if (timers.has(key)) clearTimeout(timers.get(key));
     const t = setTimeout(() => {
       timers.delete(key);
-      options.onChange(payload);
+      const filenames = Array.from(pendingFiles.get(key) || []);
+      pendingFiles.delete(key);
+      options.onChange({
+        ...payload,
+        filenames
+      });
     }, delayMs);
     timers.set(key, t);
   }
@@ -71,6 +85,7 @@ function createTelemetryWatchers(roots, options) {
     dispose() {
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
+      pendingFiles.clear();
       for (const w of watchers) {
         try {
           w.close();

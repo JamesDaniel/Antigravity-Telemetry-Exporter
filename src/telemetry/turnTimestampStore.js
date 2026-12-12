@@ -13,10 +13,12 @@ function createTurnTimestampStore(storageDir, options = {}) {
 
   /** @type {Map<string, string>} */
   const timestamps = new Map();
+  let loaded = false;
   let dirty = false;
   let timer = null;
 
   function load() {
+    loaded = true;
     try {
       if (!fs.existsSync(filePath)) return;
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -30,12 +32,17 @@ function createTurnTimestampStore(storageDir, options = {}) {
     }
   }
 
+  function ensureLoaded() {
+    if (!loaded) load();
+  }
+
   function flush() {
     if (timer) {
       clearTimeout(timer);
       timer = null;
     }
     if (!dirty) return;
+    ensureLoaded();
     try {
       fs.mkdirSync(storageDir, { recursive: true });
       const tmpPath = `${filePath}.tmp`;
@@ -63,6 +70,7 @@ function createTurnTimestampStore(storageDir, options = {}) {
    * @param {string} [nowIso]
    */
   function recordLiveTurn(conversationId, turnIdx, nowIso = new Date().toISOString()) {
+    ensureLoaded();
     const key = `${conversationId}:${turnIdx}`;
     if (!timestamps.has(key)) {
       timestamps.set(key, nowIso);
@@ -80,6 +88,7 @@ function createTurnTimestampStore(storageDir, options = {}) {
    * @param {string} fallbackIso
    */
   function resolveTurnTimestamp(conversationId, turnIdx, fallbackIso) {
+    ensureLoaded();
     const key = `${conversationId}:${turnIdx}`;
     const recorded = timestamps.get(key);
     if (recorded) {
@@ -88,14 +97,19 @@ function createTurnTimestampStore(storageDir, options = {}) {
     return { observedAtUtc: fallbackIso, timestampSource: 'session_mtime' };
   }
 
-  load();
+  if (!options.lazy) {
+    load();
+  }
 
   return {
     filePath,
     recordLiveTurn,
     resolveTurnTimestamp,
     flush,
-    size: () => timestamps.size,
+    size: () => {
+      ensureLoaded();
+      return timestamps.size;
+    },
     dispose() {
       flush();
     }

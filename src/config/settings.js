@@ -12,10 +12,7 @@ function getSettings() {
     dataSource: cfg.get('dataSource', 'auto'),
     exportFormat: cfg.get('exportFormat', 'csv'),
     exportDirectory: cfg.get('exportDirectory', ''),
-    includeTitles: cfg.get('includeTitles', true),
-    enableQuotaPolling: cfg.get('enableQuotaPolling', true),
-    quotaRefreshIntervalSeconds: cfg.get('quotaRefreshIntervalSeconds', 60),
-    sqlitePath: cfg.get('sqlitePath', '')
+    includeTitles: cfg.get('includeTitles', true)
   };
 }
 

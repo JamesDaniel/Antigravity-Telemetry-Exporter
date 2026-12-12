@@ -9,7 +9,6 @@ This project may incorporate or adapt code from the following open-source projec
 - **Repository:** https://github.com/DF-Guan/antigravity-cockpit
 - **License:** MIT License
 - **Adapted Files:**
-  - `src/telemetry/quotaClient.js` (adapted from `src/services/quotaService.js`)
   - `src/telemetry/sqliteReader.js` (`node:sqlite` read-only pattern adapted from `src/services/tokenScanner.js`)
   - `src/ui/statusBar.js` (status bar layout adapted from `src/ui/statusBar.js`)
   - `src/extension.js` (public programmatic API return pattern adapted from `src/extension.js`)

@@ -32,18 +32,6 @@ test('getInstallationRoots discovers IDE and CLI roots based on dataSource prefe
   }
 });
 
-test('getInstallationRoots falls back to legacy antigravity-ide when primary root is absent', () => {
-  const home = makeTempHome();
-  try {
-    fs.mkdirSync(path.join(home, '.gemini', 'antigravity-ide'), { recursive: true });
-
-    const autoRoots = getInstallationRoots({ dataSource: 'auto', homeDir: home });
-    assert.deepEqual(autoRoots.map((r) => r.id), ['ide-legacy']);
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
-  }
-});
-
 test('parseWorkspaceInfo decodes file:// URIs and handles invalid input gracefully', () => {
   const raw = JSON.stringify(['file:///home/james/Documents/my-app']);
   const info = parseWorkspaceInfo(raw);

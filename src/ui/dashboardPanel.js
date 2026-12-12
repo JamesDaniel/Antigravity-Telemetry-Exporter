@@ -97,6 +97,7 @@ function buildDashboardPayload(snapshot = {}, settings = {}, pricingConfig = nul
 
   return {
     collectedAtUtc: snapshot.collectedAtUtc || '',
+    hasFullHistory: Boolean(snapshot.hasFullHistory),
     roots: roots.map((r) => ({ id: r.id })),
     topLevelSessions: topLevel.map((s) => ({
       conversationId: s.conversationId,
@@ -199,14 +200,45 @@ function createDashboardPanel(deps) {
     if (!msg || typeof msg !== 'object' || !panel) return;
 
     if (msg.command === 'ready') {
+      if (deps.collector && typeof deps.collector.ensureRecentLoaded === 'function') {
+        deps.collector.ensureRecentLoaded();
+      }
       postTelemetryUpdate();
+    } else if (msg.command === 'loadAllData') {
+      try {
+        if (deps.collector) {
+          if (typeof deps.collector.ensureHistoryLoaded === 'function') {
+            deps.collector.ensureHistoryLoaded();
+          } else {
+            deps.collector.refreshLocal(false);
+          }
+        }
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        if (deps.logger && typeof deps.logger.warn === 'function') {
+          deps.logger.warn(`Webview loadAllData failed: ${message}`);
+        }
+        if (vscode.window && typeof vscode.window.showErrorMessage === 'function') {
+          vscode.window.showErrorMessage(message);
+        }
+      } finally {
+        postTelemetryUpdate();
+      }
     } else if (msg.command === 'refresh') {
       try {
-        deps.collector.refreshLocal(true);
-        await deps.collector.refreshQuota();
+        const snap = deps.collector.getSnapshot ? deps.collector.getSnapshot() : {};
+        if (snap && snap.hasFullHistory === false) {
+          deps.collector.refreshLocal(true, { minMtimeMs: Date.now() - 5 * 60 * 1000 });
+        } else {
+          deps.collector.refreshLocal(true);
+        }
       } catch (err) {
+        const message = err && err.message ? err.message : String(err);
         if (deps.logger && typeof deps.logger.warn === 'function') {
-          deps.logger.warn(`Webview refresh failed: ${err && err.message ? err.message : String(err)}`);
+          deps.logger.warn(`Webview refresh failed: ${message}`);
+        }
+        if (vscode.window && typeof vscode.window.showErrorMessage === 'function') {
+          vscode.window.showErrorMessage(message);
         }
       } finally {
         postTelemetryUpdate();

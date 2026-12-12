@@ -4,7 +4,7 @@ const path = require('path');
 const { fileURLToPath } = require('url');
 
 /**
- * Discovers local Antigravity telemetry storage roots (IDE, CLI, and legacy IDE).
+ * Discovers local Antigravity telemetry storage roots (IDE and CLI).
  *
  * Adapted from Antigravity-Telemetry (MIT) and antigravity-cockpit (MIT).
  *
@@ -17,7 +17,6 @@ function getInstallationRoots(options = {}) {
 
   const ideDir = path.join(userHome, '.gemini', 'antigravity');
   const cliDir = path.join(userHome, '.gemini', 'antigravity-cli');
-  const legacyIdeDir = path.join(userHome, '.gemini', 'antigravity-ide');
 
   const makeRoot = (id, name, rootDir) => ({
     id,
@@ -30,23 +29,16 @@ function getInstallationRoots(options = {}) {
 
   const ideRoot = makeRoot('ide', 'Antigravity IDE', ideDir);
   const cliRoot = makeRoot('cli', 'Antigravity CLI', cliDir);
-  const legacyRoot = makeRoot('ide-legacy', 'Antigravity IDE (Legacy)', legacyIdeDir);
 
   const roots = [];
   if (pref === 'ide' || pref === 'extension') {
     if (ideRoot.exists) roots.push(ideRoot);
-    else if (legacyRoot.exists) roots.push(legacyRoot);
   } else if (pref === 'cli') {
     if (cliRoot.exists) roots.push(cliRoot);
-  } else if (pref === 'all' || pref === 'both') {
-    if (ideRoot.exists) roots.push(ideRoot);
-    if (cliRoot.exists) roots.push(cliRoot);
-    if (legacyRoot.exists) roots.push(legacyRoot);
   } else {
-    // 'auto': include both primary IDE and CLI roots when present so exports capture full usage
+    // 'auto' / 'all': include both IDE and CLI roots when present so exports capture full usage
     if (ideRoot.exists) roots.push(ideRoot);
     if (cliRoot.exists) roots.push(cliRoot);
-    if (roots.length === 0 && legacyRoot.exists) roots.push(legacyRoot);
   }
 
   return roots;

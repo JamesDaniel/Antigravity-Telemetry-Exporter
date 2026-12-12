@@ -3,6 +3,7 @@
 
   let state = {
     collectedAtUtc: '',
+    hasFullHistory: false,
     topLevelSessions: [],
     conversationUsage: {},
     pricingConfig: { currency: 'EUR', models: {} },
@@ -22,6 +23,8 @@
     liveBadgeText: document.getElementById('liveBadgeText'),
     headerSub: document.getElementById('headerSub'),
     sourceSelect: document.getElementById('sourceSelect'),
+    loadAllBtn: document.getElementById('loadAllBtn'),
+    loadAllBtnText: document.getElementById('loadAllBtnText'),
     refreshBtn: document.getElementById('refreshBtn'),
     refreshBtnText: document.getElementById('refreshBtnText'),
     exportScope: document.getElementById('exportScope'),
@@ -77,7 +80,11 @@
     const rootsLabel = state.roots.length > 0
       ? state.roots.map((r) => r.id.toUpperCase()).join(' + ')
       : 'None';
-    els.headerSub.textContent = `Roots: ${rootsLabel} · Updated ${formatRelativeTime(state.collectedAtUtc)}`;
+    const scopeLabel = state.hasFullHistory ? 'All data loaded' : 'Recent only';
+    els.headerSub.textContent = `Roots: ${rootsLabel} · Updated ${formatRelativeTime(state.collectedAtUtc)} · ${scopeLabel}`;
+
+    els.loadAllBtn.disabled = Boolean(state.hasFullHistory);
+    els.loadAllBtnText.textContent = state.hasFullHistory ? 'All Data Loaded' : 'Load All Data';
   }
 
   function renderExportControls() {
@@ -135,8 +142,12 @@
       td.colSpan = 5;
       td.className = 'empty-cell muted';
       td.textContent = state.topLevelSessions.length === 0
-        ? 'No conversations indexed yet.'
-        : 'No conversations match your filter.';
+        ? (state.hasFullHistory
+          ? 'No conversations indexed yet.'
+          : 'No recent conversations indexed. Click "Load All Data" to load full history.')
+        : (state.hasFullHistory
+          ? 'No conversations match your filter.'
+          : 'No recent conversations match your filter. Click "Load All Data" to search older history.');
       tr.appendChild(td);
       els.sessionsTbody.appendChild(tr);
       return;
@@ -527,6 +538,12 @@
   }
 
   function bindEvents() {
+    els.loadAllBtn.addEventListener('click', () => {
+      els.loadAllBtn.disabled = true;
+      els.loadAllBtnText.textContent = 'Loading...';
+      vscode.postMessage({ command: 'loadAllData' });
+    });
+
     els.refreshBtn.addEventListener('click', () => {
       els.refreshBtn.disabled = true;
       els.refreshBtnText.textContent = 'Refreshing...';

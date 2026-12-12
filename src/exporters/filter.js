@@ -4,7 +4,6 @@
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const CONVERSATION_QUOTA_BUFFER_MS = 5 * 60 * 1000;
 
 const DATE_RANGE_PRESETS = [
   { value: 'today', label: 'Today', description: 'Since local midnight' },
@@ -139,7 +138,7 @@ function getTopLevelConversations(sessions) {
 /**
  * Filters a telemetry snapshot by optional conversation tree and/or date range.
  *
- * @param {{ turns?: any[], sessions?: any[], quotaSnapshots?: any[] }} snapshot
+ * @param {{ turns?: any[], sessions?: any[] }} snapshot
  * @param {{
  *   conversationId?: string,
  *   dateRange?: string,
@@ -151,7 +150,6 @@ function getTopLevelConversations(sessions) {
 function filterSnapshot(snapshot, options = {}) {
   let sessions = Array.isArray(snapshot && snapshot.sessions) ? snapshot.sessions.slice() : [];
   let turns = Array.isArray(snapshot && snapshot.turns) ? snapshot.turns.slice() : [];
-  let quotaSnapshots = Array.isArray(snapshot && snapshot.quotaSnapshots) ? snapshot.quotaSnapshots.slice() : [];
 
   if (options.conversationId) {
     const allowedIds = collectConversationTreeIds(sessions, options.conversationId);
@@ -166,40 +164,12 @@ function filterSnapshot(snapshot, options = {}) {
     sessions = sessions.filter(
       (s) => survivingConvIds.has(s.conversationId) || isWithinBounds(s.lastModifiedUtc, startMs, endMs)
     );
-    quotaSnapshots = quotaSnapshots.filter((q) => isWithinBounds(q.capturedAtUtc, startMs, endMs));
-  } else if (options.conversationId) {
-    // When exporting a single chat without an explicit date cutoff, scope quota snapshots
-    // to the conversation's own time span rather than dumping unrelated history.
-    let minMs = Infinity;
-    let maxMs = -Infinity;
-    for (const t of turns) {
-      const ms = Date.parse(t.observedAtUtc);
-      if (Number.isFinite(ms)) {
-        if (ms < minMs) minMs = ms;
-        if (ms > maxMs) maxMs = ms;
-      }
-    }
-    for (const s of sessions) {
-      const ms = Date.parse(s.lastModifiedUtc);
-      if (Number.isFinite(ms)) {
-        if (ms < minMs) minMs = ms;
-        if (ms > maxMs) maxMs = ms;
-      }
-    }
-    if (Number.isFinite(minMs) && Number.isFinite(maxMs)) {
-      quotaSnapshots = quotaSnapshots.filter((q) =>
-        isWithinBounds(q.capturedAtUtc, minMs - CONVERSATION_QUOTA_BUFFER_MS, maxMs + CONVERSATION_QUOTA_BUFFER_MS)
-      );
-    } else {
-      quotaSnapshots = [];
-    }
   }
 
   return {
     ...snapshot,
     sessions,
-    turns,
-    quotaSnapshots
+    turns
   };
 }
 
