@@ -193,7 +193,13 @@ function analyzeConversationDb(params) {
     const { workspaceInfo, parentConversationId, nestingDepth, isSubagent, subagentRole, title } = meta;
 
     const priorSession = useIncremental ? prior.result.session : null;
-    let lastKnownModel = priorSession ? priorSession.modelName : 'unknown';
+    let lastKnownModel = priorSession ? prior.result.session.modelName : 'unknown';
+    let lastKnownModelDisplayName = useIncremental && prior.result.turns.length > 0
+      ? (prior.result.turns[prior.result.turns.length - 1].modelDisplayName || '')
+      : '';
+    let lastKnownThinkingLevel = useIncremental && prior.result.turns.length > 0
+      ? (prior.result.turns[prior.result.turns.length - 1].thinkingLevel || '')
+      : '';
     let lastKnownCeiling = useIncremental && prior.result.turns.length > 0
       ? prior.result.turns[prior.result.turns.length - 1].contextCeiling
       : 256000;
@@ -219,6 +225,10 @@ function analyzeConversationDb(params) {
       if (!decoded) continue;
 
       if (decoded.modelName) lastKnownModel = decoded.modelName;
+      if (decoded.modelDisplayName) {
+        lastKnownModelDisplayName = decoded.modelDisplayName;
+        lastKnownThinkingLevel = decoded.thinkingLevel || '';
+      }
       if (decoded.contextCeiling !== null) {
         lastKnownCeiling = decoded.contextCeiling;
         hasSeenCeiling = true;
@@ -246,6 +256,8 @@ function analyzeConversationDb(params) {
         conversationId,
         turnIdx: row.idx,
         modelName: decoded.modelName || lastKnownModel,
+        modelDisplayName: decoded.modelDisplayName || lastKnownModelDisplayName,
+        thinkingLevel: decoded.modelDisplayName ? (decoded.thinkingLevel || '') : lastKnownThinkingLevel,
         workspace: workspaceInfo.workspaceName,
         source,
         isSubagent,

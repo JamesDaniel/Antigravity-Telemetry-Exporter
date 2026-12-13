@@ -131,11 +131,18 @@ function numField(fieldMap, tag) {
  *
  * Schema:
  * - Tag 1 -> Tag 19 (string): modelName
+ * - Tag 1 -> Tag 21 (string): modelDisplayName (e.g. "Gemini 4 Hydrogen (Low)")
  * - Tag 1 -> Tag 4 (usage): 2=nonCachedInput, 5=cachedInput, 3=output, 9=thinking, 10=response
  * - Tag 1 -> Tag 9 -> Tag 10 (context): 1=contextTokens, 4=contextCeiling
  *
  * @param {Buffer | Uint8Array} buf
  */
+function parseThinkingLevel(displayName) {
+  if (!displayName || typeof displayName !== 'string') return '';
+  const m = displayName.match(/\(([^()]+)\)\s*$/);
+  return m ? m[1].trim() : '';
+}
+
 function decodeGenMetadata(buf) {
   if (!buf || buf.length === 0) return null;
   const parsed = parseProto(buf);
@@ -144,6 +151,10 @@ function decodeGenMetadata(buf) {
 
   const modelField = t1.val.find((f) => f.tag === 19 && f.type === 'string');
   const modelName = modelField && modelField.val ? modelField.val : null;
+
+  const displayField = t1.val.find((f) => f.tag === 21 && f.type === 'string');
+  const modelDisplayName = displayField && displayField.val ? displayField.val : '';
+  const thinkingLevel = parseThinkingLevel(modelDisplayName);
 
   const t4 = t1.val.find((f) => f.tag === 4 && f.type === 'message');
   if (!t4) return null;
@@ -180,6 +191,8 @@ function decodeGenMetadata(buf) {
 
   return {
     modelName,
+    modelDisplayName,
+    thinkingLevel,
     nonCachedInput,
     cachedInput,
     outputTokens,
