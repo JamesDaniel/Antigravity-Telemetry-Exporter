@@ -17,6 +17,9 @@
     selectedExportDir: ''
   };
   let savePricingTimer = null;
+  const selectedConversationIds = new Set();
+  let focusedConversationId = null;
+  let visibleSessionIds = [];
 
   const els = {
     liveBadge: document.getElementById('liveBadge'),
@@ -27,13 +30,13 @@
     loadAllBtnText: document.getElementById('loadAllBtnText'),
     refreshBtn: document.getElementById('refreshBtn'),
     refreshBtnText: document.getElementById('refreshBtnText'),
-    exportScope: document.getElementById('exportScope'),
-    dateField: document.getElementById('dateField'),
     exportDate: document.getElementById('exportDate'),
     todayDateBtn: document.getElementById('todayDateBtn'),
     clearDateBtn: document.getElementById('clearDateBtn'),
-    conversationField: document.getElementById('conversationField'),
-    exportConversation: document.getElementById('exportConversation'),
+    selectedSummary: document.getElementById('selectedSummary'),
+    clearSelectedBtn: document.getElementById('clearSelectedBtn'),
+    focusedConvLabel: document.getElementById('focusedConvLabel'),
+    focusedCostControls: document.getElementById('focusedCostControls'),
     conversationCostBox: document.getElementById('conversationCostBox'),
     currencySelect: document.getElementById('currencySelect'),
     convTotalCost: document.getElementById('convTotalCost'),
@@ -50,6 +53,7 @@
     exportFeedback: document.getElementById('exportFeedback'),
     sessionsCountLabel: document.getElementById('sessionsCountLabel'),
     sessionFilterInput: document.getElementById('sessionFilterInput'),
+    selectAllSessions: document.getElementById('selectAllSessions'),
     sessionsTbody: document.getElementById('sessionsTbody')
   };
 
@@ -87,41 +91,13 @@
     els.loadAllBtnText.textContent = state.hasFullHistory ? 'All Data Loaded' : 'Load All Data';
   }
 
-  function renderExportControls() {
-    const prevSelected = els.exportConversation.value;
-    els.exportConversation.replaceChildren();
-
-    if (state.topLevelSessions.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'No conversations indexed';
-      els.exportConversation.appendChild(opt);
-    } else {
-      for (const s of state.topLevelSessions) {
-        const opt = document.createElement('option');
-        opt.value = s.conversationId;
-        const sub = s.subagentCount > 0 ? ` (+${s.subagentCount} sub)` : '';
-        const ws = s.workspace ? `[${s.workspace}] ` : '';
-        opt.textContent = `${ws}${s.title || s.conversationId}${sub}`;
-        els.exportConversation.appendChild(opt);
-      }
-      if (prevSelected && state.topLevelSessions.some((s) => s.conversationId === prevSelected)) {
-        els.exportConversation.value = prevSelected;
-      }
-    }
-
-    const dir = state.selectedExportDir || state.settings.exportDirectory || '';
-    els.exportDirValue.textContent = dir || 'Prompt on export';
-    els.exportDirValue.title = dir || 'Click Browse... or export to choose a folder';
-  }
-
-  function renderSessionsTable() {
+  function getFilteredSessions() {
     const query = (els.sessionFilterInput.value || '').trim().toLowerCase();
     const dayBounds = getLocalDayBoundsUtc(els.exportDate.value);
     const startMs = dayBounds ? Date.parse(dayBounds.sinceUtc) : null;
     const endMs = dayBounds ? Date.parse(dayBounds.untilUtc) : null;
 
-    const list = state.topLevelSessions.filter((s) => {
+    return state.topLevelSessions.filter((s) => {
       if (startMs !== null && endMs !== null) {
         const modMs = Date.parse(s.lastModifiedUtc);
         if (!Number.isFinite(modMs) || modMs < startMs || modMs > endMs) {
@@ -132,6 +108,49 @@
       const hay = `${s.title || ''} ${s.conversationId} ${s.workspace || ''} ${s.modelName || ''}`.toLowerCase();
       return hay.includes(query);
     });
+  }
+
+  function syncSelectionUI() {
+    const count = selectedConversationIds.size;
+    els.selectedSummary.textContent = `${count} selected`;
+    els.clearSelectedBtn.disabled = count === 0;
+    if (!els.exportBtn.disabled) {
+      els.exportBtn.textContent = count > 0 ? `Export Selected (${count})` : 'Export Selected';
+    }
+    syncSelectAllCheckbox();
+  }
+
+  function getFocusedUsages() {
+    if (!focusedConversationId) return [];
+    return (state.conversationUsage && state.conversationUsage[focusedConversationId]) || [];
+  }
+
+  function syncSelectAllCheckbox() {
+    if (!els.selectAllSessions) return;
+    if (visibleSessionIds.length === 0) {
+      els.selectAllSessions.checked = false;
+      els.selectAllSessions.indeterminate = false;
+      return;
+    }
+    let checkedCount = 0;
+    for (const id of visibleSessionIds) {
+      if (selectedConversationIds.has(id)) checkedCount++;
+    }
+    els.selectAllSessions.checked = checkedCount === visibleSessionIds.length;
+    els.selectAllSessions.indeterminate = checkedCount > 0 && checkedCount < visibleSessionIds.length;
+  }
+
+  function renderExportControls() {
+    const dir = state.selectedExportDir || state.settings.exportDirectory || '';
+    els.exportDirValue.textContent = dir || 'Prompt on export';
+    els.exportDirValue.title = dir || 'Click Browse... or export to choose a folder';
+    syncSelectionUI();
+  }
+
+  function renderSessionsTable() {
+    const list = getFilteredSessions();
+    const visible = list.slice(0, 100);
+    visibleSessionIds = visible.map((s) => s.conversationId);
 
     els.sessionsCountLabel.textContent = String(list.length);
     els.sessionsTbody.replaceChildren();
@@ -139,7 +158,7 @@
     if (list.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
-      td.colSpan = 5;
+      td.colSpan = 6;
       td.className = 'empty-cell muted';
       td.textContent = state.topLevelSessions.length === 0
         ? (state.hasFullHistory
@@ -150,11 +169,31 @@
           : 'No recent conversations match your filter. Click "Load All Data" to search older history.');
       tr.appendChild(td);
       els.sessionsTbody.appendChild(tr);
+      syncSelectAllCheckbox();
       return;
     }
 
-    for (const s of list.slice(0, 100)) {
+    for (const s of visible) {
       const tr = document.createElement('tr');
+      const isFocused = s.conversationId === focusedConversationId;
+      tr.classList.toggle('focused-row', isFocused);
+      tr.dataset.cid = s.conversationId;
+
+      const tdCheck = document.createElement('td');
+      tdCheck.className = 'col-check';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selectedConversationIds.has(s.conversationId);
+      cb.setAttribute('aria-label', `Select ${s.title || s.conversationId}`);
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          selectedConversationIds.add(s.conversationId);
+        } else {
+          selectedConversationIds.delete(s.conversationId);
+        }
+        syncSelectionUI();
+      });
+      tdCheck.appendChild(cb);
 
       const tdTitle = document.createElement('td');
       const titleDiv = document.createElement('div');
@@ -185,23 +224,22 @@
       tdTime.title = s.lastModifiedUtc || '';
 
       const tdAction = document.createElement('td');
-      const quickBtn = document.createElement('button');
-      quickBtn.type = 'button';
-      quickBtn.className = 'btn btn-secondary btn-sm';
-      quickBtn.textContent = 'Select';
-      quickBtn.title = 'Select this conversation for single-conversation export';
-      quickBtn.addEventListener('click', () => {
-        els.exportScope.value = 'conversation';
-        syncScopeFields();
-        els.exportConversation.value = s.conversationId;
-        renderConversationCost();
-        els.exportBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const focusBtn = document.createElement('button');
+      focusBtn.type = 'button';
+      focusBtn.className = `btn btn-secondary btn-sm focus-btn${isFocused ? ' active' : ''}`;
+      focusBtn.textContent = isFocused ? 'Focused' : 'Focus';
+      focusBtn.title = 'Inspect this conversation in the Price Estimate panel below';
+      focusBtn.addEventListener('click', () => {
+        focusedConversationId = s.conversationId;
+        renderSessionsTable();
+        renderConversationCost(true);
       });
-      tdAction.appendChild(quickBtn);
+      tdAction.appendChild(focusBtn);
 
-      tr.append(tdTitle, tdSource, tdModel, tdTime, tdAction);
+      tr.append(tdCheck, tdTitle, tdSource, tdModel, tdTime, tdAction);
       els.sessionsTbody.appendChild(tr);
     }
+    syncSelectionUI();
   }
 
   function formatCurrency(amount, currency) {
@@ -344,8 +382,7 @@
   };
 
   function updateCostSummaryOnly() {
-    const convId = els.exportConversation.value;
-    const usages = (state.conversationUsage && state.conversationUsage[convId]) || [];
+    const usages = getFocusedUsages();
     const currency = (state.pricingConfig && state.pricingConfig.currency) || 'EUR';
 
     let totalCost = 0;
@@ -420,20 +457,24 @@
   }
 
   function renderConversationCost(forceRebuild = true) {
-    const isConv = els.exportScope.value === 'conversation';
-    const convId = els.exportConversation.value;
-    if (!isConv || !convId) {
+    if (!focusedConversationId) {
       els.conversationCostBox.classList.add('hidden');
+      els.focusedCostControls.classList.add('hidden');
+      els.focusedConvLabel.textContent = 'Click "Focus" on a conversation above to inspect token usage & cost';
       return;
     }
 
+    const focusedSession = state.topLevelSessions.find((s) => s.conversationId === focusedConversationId);
+    const labelTitle = (focusedSession && focusedSession.title) || focusedConversationId;
+    els.focusedConvLabel.textContent = `Focused: ${labelTitle} (includes subagents & model switches)`;
+    els.focusedCostControls.classList.remove('hidden');
     els.conversationCostBox.classList.remove('hidden');
     const currency = (state.pricingConfig && state.pricingConfig.currency) || 'EUR';
     if (els.currencySelect.value !== currency) {
       els.currencySelect.value = currency;
     }
 
-    const usages = (state.conversationUsage && state.conversationUsage[convId]) || [];
+    const usages = getFocusedUsages();
     if (!forceRebuild && els.convModelsTbody.contains(document.activeElement)) {
       const existingModels = Array.from(els.convModelsTbody.querySelectorAll('tr[data-model]')).map((tr) => tr.dataset.model);
       const nextModels = usages.map((u) => u.modelName);
@@ -535,12 +576,6 @@
     updateCostSummaryOnly();
   }
 
-  function syncScopeFields() {
-    const isConv = els.exportScope.value === 'conversation';
-    els.conversationField.classList.toggle('hidden', !isConv);
-    renderConversationCost();
-  }
-
   function getTodayDateValue() {
     const now = new Date();
     const y = now.getFullYear();
@@ -604,9 +639,6 @@
       });
     });
 
-    els.exportScope.addEventListener('change', syncScopeFields);
-    els.exportConversation.addEventListener('change', () => renderConversationCost(true));
-
     els.currencySelect.addEventListener('change', () => {
       const prevCurrency = (state.pricingConfig && state.pricingConfig.currency) || 'EUR';
       const nextCurrency = els.currencySelect.value;
@@ -666,11 +698,29 @@
 
     els.todayDateBtn.addEventListener('click', () => {
       els.exportDate.value = getTodayDateValue();
-      renderSessionsTable();
+      handleDateChange();
     });
 
     els.clearDateBtn.addEventListener('click', () => {
       els.exportDate.value = '';
+      handleDateChange();
+    });
+
+    els.clearSelectedBtn.addEventListener('click', () => {
+      selectedConversationIds.clear();
+      syncSelectionUI();
+      renderSessionsTable();
+    });
+
+    els.selectAllSessions.addEventListener('change', () => {
+      for (const id of visibleSessionIds) {
+        if (els.selectAllSessions.checked) {
+          selectedConversationIds.add(id);
+        } else {
+          selectedConversationIds.delete(id);
+        }
+      }
+      syncSelectionUI();
       renderSessionsTable();
     });
 
@@ -679,24 +729,19 @@
     });
 
     els.exportBtn.addEventListener('click', () => {
-      syncDateMax();
-      const scope = els.exportScope.value;
-      const conversationId = scope === 'conversation' ? els.exportConversation.value : undefined;
-      if (scope === 'conversation' && !conversationId) {
-        showFeedback('Select a conversation to export.', true);
+      const conversationIds = Array.from(selectedConversationIds);
+      if (conversationIds.length === 0) {
+        showFeedback('Check at least one conversation in the table above to export.', true);
         return;
       }
-      const dayBounds = scope === 'all' ? getLocalDayBoundsUtc(els.exportDate.value) : null;
       els.exportBtn.disabled = true;
       els.exportBtn.textContent = 'Exporting...';
       vscode.postMessage({
         command: 'export',
         options: {
-          scope,
-          dateRange: scope === 'all' && !dayBounds ? 'all' : undefined,
-          sinceUtc: dayBounds ? dayBounds.sinceUtc : undefined,
-          untilUtc: dayBounds ? dayBounds.untilUtc : undefined,
-          conversationId,
+          scope: conversationIds.length === 1 ? 'conversation' : 'all',
+          conversationId: conversationIds.length === 1 ? conversationIds[0] : undefined,
+          conversationIds,
           format: els.exportFormat.value,
           targetDir: state.selectedExportDir || state.settings.exportDirectory || ''
         }
@@ -755,7 +800,7 @@
       }
     } else if (msg.type === 'exportResult') {
       els.exportBtn.disabled = false;
-      els.exportBtn.textContent = 'Export Telemetry';
+      syncSelectionUI();
       if (msg.cancelled) return;
       if (msg.error) {
         showFeedback(`Export failed: ${msg.error}`, true);
@@ -774,6 +819,6 @@
 
   syncDateMax();
   bindEvents();
-  syncScopeFields();
+  syncSelectionUI();
   vscode.postMessage({ command: 'ready' });
 })();

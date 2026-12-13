@@ -141,6 +141,7 @@ function getTopLevelConversations(sessions) {
  * @param {{ turns?: any[], sessions?: any[] }} snapshot
  * @param {{
  *   conversationId?: string,
+ *   conversationIds?: string[],
  *   dateRange?: string,
  *   sinceUtc?: string,
  *   untilUtc?: string,
@@ -151,8 +152,22 @@ function filterSnapshot(snapshot, options = {}) {
   let sessions = Array.isArray(snapshot && snapshot.sessions) ? snapshot.sessions.slice() : [];
   let turns = Array.isArray(snapshot && snapshot.turns) ? snapshot.turns.slice() : [];
 
-  if (options.conversationId) {
-    const allowedIds = collectConversationTreeIds(sessions, options.conversationId);
+  const targetIds = [];
+  if (options.conversationId) targetIds.push(options.conversationId);
+  if (Array.isArray(options.conversationIds)) {
+    for (const id of options.conversationIds) {
+      if (id) targetIds.push(id);
+    }
+  }
+
+  if (targetIds.length > 0) {
+    const childrenByParent = buildChildrenIndex(sessions);
+    const allowedIds = new Set();
+    for (const rootId of targetIds) {
+      for (const id of collectFromIndex(childrenByParent, rootId)) {
+        allowedIds.add(id);
+      }
+    }
     sessions = sessions.filter((s) => allowedIds.has(s.conversationId));
     turns = turns.filter((t) => allowedIds.has(t.conversationId));
   }

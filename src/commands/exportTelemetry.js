@@ -39,12 +39,16 @@ async function execute({ logger, collector }, argOptions = {}) {
       argOptions.dateRange !== undefined ||
       argOptions.sinceUtc !== undefined ||
       argOptions.untilUtc !== undefined ||
-      argOptions.conversationId !== undefined)
+      argOptions.conversationId !== undefined ||
+      (Array.isArray(argOptions.conversationIds) && argOptions.conversationIds.length > 0))
   );
 
   let scope = argOptions.scope || (argOptions.conversationId ? 'conversation' : undefined);
   let dateRange = argOptions.dateRange;
   let conversationId = argOptions.conversationId;
+  const conversationIds = Array.isArray(argOptions.conversationIds)
+    ? argOptions.conversationIds.filter(Boolean)
+    : undefined;
 
   if (!scope && !isProgrammatic) {
     const pickedScope = await vscode.window.showQuickPick(
@@ -125,8 +129,9 @@ async function execute({ logger, collector }, argOptions = {}) {
     targetDir = folders[0].fsPath;
   }
 
+  const hasTargetConversations = Boolean(conversationId || (conversationIds && conversationIds.length > 0));
   const scanOptions = {};
-  if (!conversationId && (argOptions.sinceUtc || (dateRange && String(dateRange).toLowerCase() !== 'all'))) {
+  if (!hasTargetConversations && (argOptions.sinceUtc || (dateRange && String(dateRange).toLowerCase() !== 'all'))) {
     const { startMs } = resolveDateBounds({
       dateRange,
       sinceUtc: argOptions.sinceUtc,
@@ -147,7 +152,8 @@ async function execute({ logger, collector }, argOptions = {}) {
     dateRange: dateRange || 'all',
     sinceUtc: argOptions.sinceUtc,
     untilUtc: argOptions.untilUtc,
-    conversationId
+    conversationId,
+    conversationIds
   });
 
   const summary = result.written.map((w) => `${w.filename} (${w.rowCount} rows)`).join(', ');

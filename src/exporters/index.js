@@ -16,6 +16,7 @@ const { filterSnapshot } = require('./filter');
  *   sinceUtc?: string,
  *   untilUtc?: string,
  *   conversationId?: string,
+ *   conversationIds?: string[],
  *   now?: Date | number | string
  * }} options
  */
@@ -25,6 +26,7 @@ function exportTelemetryBundle(snapshot, options) {
     sinceUtc: options.sinceUtc,
     untilUtc: options.untilUtc,
     conversationId: options.conversationId,
+    conversationIds: options.conversationIds,
     now: options.now
   });
   const format = (options.format || 'csv').toLowerCase() === 'json' ? 'json' : 'csv';

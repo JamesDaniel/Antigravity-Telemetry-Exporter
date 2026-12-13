@@ -160,4 +160,26 @@ test('filterSnapshot exports a single conversation with all recursively spawned 
   const filtered = filterSnapshot(treeSnapshot, { conversationId: 'root-1' });
   assert.deepEqual(filtered.sessions.map((s) => s.conversationId), ['root-1', 'sub-1', 'sub-1-nested']);
   assert.equal(filtered.turns.length, 3);
+
+  const multiFiltered = filterSnapshot(treeSnapshot, { conversationIds: ['root-1', 'other-root'] });
+  assert.deepEqual(
+    multiFiltered.sessions.map((s) => s.conversationId),
+    ['root-1', 'sub-1', 'sub-1-nested', 'other-root']
+  );
+  assert.equal(multiFiltered.turns.length, 4);
+
+  const { exportTelemetryBundle } = require('../src/exporters');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-export-ids-'));
+  try {
+    const bundleRes = exportTelemetryBundle(treeSnapshot, {
+      format: 'json',
+      targetDir: tmpDir,
+      conversationIds: ['other-root']
+    });
+    const sessionsOut = JSON.parse(fs.readFileSync(path.join(tmpDir, 'sessions.json'), 'utf8'));
+    assert.deepEqual(sessionsOut.sessions.map((s) => s.conversationId), ['other-root']);
+    assert.equal(bundleRes.written.find((w) => w.filename === 'turns.json').rowCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

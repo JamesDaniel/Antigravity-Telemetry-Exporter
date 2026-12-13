@@ -50,120 +50,52 @@
       </div>
     </header>
 
-    <!-- Export Card -->
+    <!-- Panel 2: Find Conversations -->
     <section class="card section-card">
       <div class="section-header">
-        <h2>Export Telemetry Bundle</h2>
-        <span class="muted small-text">2 files: turns, sessions</span>
+        <h2>Find Conversations</h2>
+        <span class="muted small-text">Filter the conversation list below</span>
       </div>
 
-      <div class="export-form">
-        <div class="form-row">
-          <div class="field">
-            <label for="exportScope">Scope</label>
-            <select id="exportScope" class="select-input">
-              <option value="all">All Conversations</option>
-              <option value="conversation">Single Conversation (+ Subagents)</option>
-            </select>
-          </div>
-
-          <div id="dateField" class="field">
-            <label for="exportDate">Date (filters list &amp; export)</label>
-            <div class="date-picker-row">
-              <input id="exportDate" class="text-input date-input" type="date" />
-              <button id="todayDateBtn" class="btn btn-secondary btn-sm" type="button" title="Select today">Today</button>
-              <button id="clearDateBtn" class="btn btn-secondary btn-sm" type="button" title="Clear date filter (show all)">All</button>
-            </div>
-          </div>
-
-          <div id="conversationField" class="field hidden">
-            <label for="exportConversation">Conversation</label>
-            <select id="exportConversation" class="select-input"></select>
-          </div>
-
-          <div class="field field-sm">
-            <label for="exportFormat">Format</label>
-            <select id="exportFormat" class="select-input">
-              <option value="csv">CSV</option>
-              <option value="json">JSON</option>
-            </select>
+      <div class="form-row">
+        <div id="dateField" class="field">
+          <label for="exportDate">Date</label>
+          <div class="date-picker-row">
+            <input id="exportDate" class="text-input date-input" type="date" />
+            <button id="todayDateBtn" class="btn btn-secondary btn-sm" type="button" title="Select today">Today</button>
+            <button id="clearDateBtn" class="btn btn-secondary btn-sm" type="button" title="Clear date filter (show all)">All</button>
           </div>
         </div>
 
-        <div id="conversationCostBox" class="cost-box hidden">
-          <div class="cost-header">
-            <div>
-              <div class="cost-title">Pay-as-you-go Price Estimate</div>
-              <div class="muted small-text">Estimated pay-as-you-go cost per 1M tokens (includes subagents &amp; model switches)</div>
-            </div>
-            <div class="cost-header-right">
-              <select id="currencySelect" class="select-input select-sm" title="Currency">
-                <option value="EUR">EUR (€)</option>
-                <option value="USD">USD ($)</option>
-                <option value="GBP">GBP (£)</option>
-              </select>
-              <span id="convTotalCost" class="cost-total">--</span>
-            </div>
-          </div>
-
-          <div class="cost-table-wrap">
-            <table class="cost-table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th class="num">Input / 1M</th>
-                  <th class="num">Cached / 1M</th>
-                  <th class="num">Output / 1M</th>
-                  <th class="num">Est. Cost</th>
-                </tr>
-              </thead>
-              <tbody id="convModelsTbody"></tbody>
-            </table>
-          </div>
-
-          <div class="cost-footer">
-            <div class="cost-status-stack">
-              <span id="pricingStatusText" class="muted small-text">Defaults from export-example · edit any price above</span>
-              <span id="fxStatusText" class="muted small-text hidden"></span>
-            </div>
-            <div class="cost-actions">
-              <button id="fetchRemotePricesBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch public USD pay-as-you-go prices from LiteLLM (GitHub) or OpenRouter without an API key">Fetch Free Prices</button>
-              <button id="fetchFxBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch ECB reference FX rates (USD to EUR/GBP) to convert prices between currencies">Fetch FX Rate</button>
-              <button id="resetPricingBtn" class="btn btn-secondary btn-sm" type="button" title="Reset model prices to built-in export-example defaults">Reset Defaults</button>
-            </div>
-          </div>
+        <div class="field field-grow">
+          <label for="sessionFilterInput">Search</label>
+          <input
+            id="sessionFilterInput"
+            class="text-input"
+            type="search"
+            placeholder="Filter by title, workspace, model..."
+          />
         </div>
-
-        <div class="form-row form-row-actions">
-          <div class="folder-picker">
-            <span class="muted small-text">Output Folder:</span>
-            <code id="exportDirValue" class="path-pill">Prompt on export</code>
-            <button id="browseDirBtn" class="btn btn-secondary btn-sm" type="button">Browse...</button>
-          </div>
-
-          <button id="exportBtn" class="btn btn-primary" type="button">Export Telemetry</button>
-        </div>
-
-        <div id="exportFeedback" class="feedback hidden" role="status"></div>
       </div>
     </section>
 
-    <!-- Recent Sessions -->
+    <!-- Panel 3: Select Conversations & Export -->
     <section class="card section-card">
       <div class="section-header">
         <h2>Recent Conversations (<span id="sessionsCountLabel">0</span>)</h2>
-        <input
-          id="sessionFilterInput"
-          class="text-input"
-          type="search"
-          placeholder="Filter by title, workspace, model..."
-        />
+        <div class="selected-row">
+          <span id="selectedSummary" class="path-pill">0 selected</span>
+          <button id="clearSelectedBtn" class="btn btn-secondary btn-sm" type="button" title="Clear checked conversations">Clear</button>
+        </div>
       </div>
 
       <div class="table-wrap">
         <table class="sessions-table">
           <thead>
             <tr>
+              <th class="col-check">
+                <input id="selectAllSessions" type="checkbox" title="Select or deselect all visible conversations" aria-label="Select all visible conversations" />
+              </th>
               <th>Conversation</th>
               <th>Source</th>
               <th>Model</th>
@@ -173,10 +105,77 @@
           </thead>
           <tbody id="sessionsTbody">
             <tr>
-              <td colspan="5" class="empty-cell muted">No conversations indexed yet.</td>
+              <td colspan="6" class="empty-cell muted">No conversations indexed yet.</td>
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="export-bar">
+        <div class="field field-sm">
+          <label for="exportFormat">Format</label>
+          <select id="exportFormat" class="select-input">
+            <option value="csv">CSV</option>
+            <option value="json">JSON</option>
+          </select>
+        </div>
+
+        <div class="folder-picker">
+          <span class="muted small-text">Output Folder:</span>
+          <code id="exportDirValue" class="path-pill">Prompt on export</code>
+          <button id="browseDirBtn" class="btn btn-secondary btn-sm" type="button">Browse...</button>
+        </div>
+
+        <button id="exportBtn" class="btn btn-primary" type="button">Export Selected</button>
+      </div>
+
+      <div id="exportFeedback" class="feedback hidden" role="status"></div>
+    </section>
+
+    <!-- Panel 4: Focused Conversation Price Estimate -->
+    <section class="card section-card">
+      <div class="section-header">
+        <div>
+          <h2>Pay-as-you-go Price Estimate</h2>
+          <span id="focusedConvLabel" class="muted small-text">Click "Focus" on a conversation above to inspect token usage &amp; cost</span>
+        </div>
+        <div id="focusedCostControls" class="cost-header-right hidden">
+          <select id="currencySelect" class="select-input select-sm" title="Currency">
+            <option value="EUR">EUR (€)</option>
+            <option value="USD">USD ($)</option>
+            <option value="GBP">GBP (£)</option>
+          </select>
+          <span id="convTotalCost" class="cost-total">--</span>
+        </div>
+      </div>
+
+      <div id="conversationCostBox" class="cost-box hidden">
+        <div class="cost-table-wrap">
+          <table class="cost-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th class="num">Input / 1M</th>
+                <th class="num">Cached / 1M</th>
+                <th class="num">Output / 1M</th>
+                <th class="num">Est. Cost</th>
+              </tr>
+            </thead>
+            <tbody id="convModelsTbody"></tbody>
+          </table>
+        </div>
+
+        <div class="cost-footer">
+          <div class="cost-status-stack">
+            <span id="pricingStatusText" class="muted small-text">Defaults from export-example · edit any price above</span>
+            <span id="fxStatusText" class="muted small-text hidden"></span>
+          </div>
+          <div class="cost-actions">
+            <button id="fetchRemotePricesBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch public USD pay-as-you-go prices from LiteLLM (GitHub) or OpenRouter without an API key">Fetch Free Prices</button>
+            <button id="fetchFxBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch ECB reference FX rates (USD to EUR/GBP) to convert prices between currencies">Fetch FX Rate</button>
+            <button id="resetPricingBtn" class="btn btn-secondary btn-sm" type="button" title="Reset model prices to built-in export-example defaults">Reset Defaults</button>
+          </div>
+        </div>
       </div>
     </section>
   </div>
