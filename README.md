@@ -6,6 +6,21 @@ Read local Antigravity telemetry, view conversation cost estimates, and export s
 
 - VS Code `1.101.0+` / Antigravity IDE (Electron 35+ / Node.js `22.13+` with built-in `node:sqlite`).
 
+## Installation (CLI)
+
+Build the `.vsix` package and install it from the terminal:
+
+```bash
+npm run package
+antigravity --install-extension antigravity-telemetry-exporter-*.vsix
+```
+
+For VS Code instead of Antigravity IDE:
+
+```bash
+code --install-extension antigravity-telemetry-exporter-*.vsix
+```
+
 ## Features
 
 - **Local Telemetry Indexing:** Automatically discovers and reads local Antigravity IDE and CLI data roots (`auto`, `ide`, `cli`, or `all`), scanning only recent active chats at startup and loading full history on demand via **Load All Data**.

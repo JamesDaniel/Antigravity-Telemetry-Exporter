@@ -330,6 +330,19 @@
     return Number.isFinite(num) ? String(num) : '';
   }
 
+  function formatTokenCount(count) {
+    const n = Number(count) || 0;
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+    return String(Math.round(n));
+  }
+
+  const USAGE_FIELD_MAP = {
+    input: 'nonCachedInput',
+    cached: 'cachedInput',
+    output: 'outputTokens'
+  };
+
   function updateCostSummaryOnly() {
     const convId = els.exportConversation.value;
     const usages = (state.conversationUsage && state.conversationUsage[convId]) || [];
@@ -345,10 +358,34 @@
       const usage = usages.find((u) => u.modelName === modelName);
       const price = resolveModelPrice(modelName);
       const costCell = tr.querySelector('.cost-model-price');
+      const costValEl = tr.querySelector('.cost-total-val') || costCell;
+      const totalTokEl = tr.querySelector('.cost-total-tokens');
+
+      for (const [priceField, usageField] of Object.entries(USAGE_FIELD_MAP)) {
+        const subEl = tr.querySelector(`.cost-submeta[data-field="${priceField}"]`);
+        if (!subEl) continue;
+        const tokCount = usage ? (Number(usage[usageField]) || 0) : 0;
+        subEl.title = `${tokCount.toLocaleString()} tokens`;
+        if (usage && price) {
+          const catCost = (tokCount / 1_000_000) * (Number(price[priceField]) || 0);
+          subEl.textContent = `${formatTokenCount(tokCount)} · ${formatCurrency(catCost, currency)}`;
+        } else {
+          subEl.textContent = `${formatTokenCount(tokCount)} tok`;
+        }
+      }
+
+      if (totalTokEl) {
+        const modelTokens = usage
+          ? (Number(usage.nonCachedInput) || 0) + (Number(usage.cachedInput) || 0) + (Number(usage.outputTokens) || 0)
+          : 0;
+        totalTokEl.textContent = `${formatTokenCount(modelTokens)} tok`;
+        totalTokEl.title = `${modelTokens.toLocaleString()} total tokens`;
+      }
+
       if (!usage || !price) {
         isComplete = false;
         if (costCell) {
-          costCell.textContent = 'Set prices';
+          if (costValEl) costValEl.textContent = 'Set prices';
           costCell.classList.add('unmatched');
         }
         return;
@@ -362,7 +399,7 @@
       totalCost += modelCost;
 
       if (costCell) {
-        costCell.textContent = formatCurrency(modelCost, currency);
+        if (costValEl) costValEl.textContent = formatCurrency(modelCost, currency);
         costCell.classList.remove('unmatched');
       }
     });
@@ -475,11 +512,21 @@
         });
 
         td.appendChild(input);
+        const subMeta = document.createElement('div');
+        subMeta.className = 'cost-submeta';
+        subMeta.dataset.field = field;
+        td.appendChild(subMeta);
         tr.appendChild(td);
       }
 
       const tdCost = document.createElement('td');
       tdCost.className = 'num cost-model-price';
+      const costVal = document.createElement('div');
+      costVal.className = 'cost-total-val';
+      const totalTok = document.createElement('div');
+      totalTok.className = 'cost-submeta cost-total-tokens';
+      tdCost.appendChild(costVal);
+      tdCost.appendChild(totalTok);
       tr.appendChild(tdCost);
 
       els.convModelsTbody.appendChild(tr);

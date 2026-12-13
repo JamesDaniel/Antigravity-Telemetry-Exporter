@@ -486,6 +486,15 @@ body.vscode-high-contrast-light .date-input {
   font-size: 11px;
 }
 
+.cost-submeta {
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .cost-footer {
   display: flex;
   flex-wrap: wrap;
