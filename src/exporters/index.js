@@ -4,7 +4,7 @@ const { writeExportBundle } = require('./fileSink');
 const { filterSnapshot } = require('./filter');
 
 /**
- * Formats and writes the 3-file telemetry export bundle (`turns`, `sessions`, `quota_snapshots`)
+ * Formats and writes the 2-file telemetry export bundle (`turns`, `sessions`)
  * in either CSV or JSON format, with optional date-range and single-conversation filtering.
  *
  * @param {object} snapshot
@@ -16,6 +16,7 @@ const { filterSnapshot } = require('./filter');
  *   sinceUtc?: string,
  *   untilUtc?: string,
  *   conversationId?: string,
+ *   conversationIds?: string[],
  *   now?: Date | number | string
  * }} options
  */
@@ -25,6 +26,7 @@ function exportTelemetryBundle(snapshot, options) {
     sinceUtc: options.sinceUtc,
     untilUtc: options.untilUtc,
     conversationId: options.conversationId,
+    conversationIds: options.conversationIds,
     now: options.now
   });
   const format = (options.format || 'csv').toLowerCase() === 'json' ? 'json' : 'csv';

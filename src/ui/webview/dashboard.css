@@ -486,6 +486,115 @@ body.vscode-high-contrast-light .date-input {
   font-size: 11px;
 }
 
+.cost-submeta {
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.selected-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.col-check {
+  width: 28px;
+  text-align: center;
+}
+
+.sessions-table input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.sessions-table tbody tr.focused-row {
+  background: rgba(56, 139, 253, 0.08);
+}
+
+.focus-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.field-grow {
+  flex: 1 1 240px;
+}
+
+.export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.insights-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.insight-card {
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.insight-label {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.insight-value {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-value-sm {
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.insight-value.cache-hit,
+.insight-value.insight-cost {
+  color: var(--ok);
+}
+
+.insight-value.cache-miss {
+  color: var(--warn, #e5a00d);
+}
+
+.insight-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.insights-session-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .cost-footer {
   display: flex;
   flex-wrap: wrap;

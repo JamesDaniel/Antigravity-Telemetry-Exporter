@@ -1,8 +1,7 @@
 /**
- * RFC 4180 CSV serializer for the 3-file BigQuery / Gemini Web export bundle:
+ * RFC 4180 CSV serializer for the 2-file BigQuery / Gemini Web export bundle:
  * - turns.csv
  * - sessions.csv
- * - quota_snapshots.csv
  */
 
 const TURN_COLUMNS = [
@@ -11,6 +10,8 @@ const TURN_COLUMNS = [
   'conversation_id',
   'turn_idx',
   'model_name',
+  'model_display_name',
+  'thinking_level',
   'workspace',
   'source',
   'is_subagent',
@@ -55,14 +56,6 @@ const SESSION_COLUMNS = [
   'files_modified_count'
 ];
 
-const QUOTA_COLUMNS = [
-  'captured_at_utc',
-  'pool',
-  'window',
-  'remaining_pct',
-  'reset_time_utc'
-];
-
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
   const str = String(value);
@@ -81,9 +74,9 @@ function toCsv(headers, rows) {
 }
 
 /**
- * Formats a normalized telemetry snapshot into the 3-file CSV bundle.
+ * Formats a normalized telemetry snapshot into the 2-file CSV bundle.
  *
- * @param {{ turns?: any[], sessions?: any[], quotaSnapshots?: any[] }} snapshot
+ * @param {{ turns?: any[], sessions?: any[] }} snapshot
  * @param {{ includeTitles?: boolean }} [options]
  * @returns {Array<{ filename: string, content: string, rowCount: number }>}
  */
@@ -91,7 +84,6 @@ function formatCsvBundle(snapshot, options = {}) {
   const includeTitles = options.includeTitles !== false;
   const turns = snapshot.turns || [];
   const sessions = snapshot.sessions || [];
-  const quotaSnapshots = snapshot.quotaSnapshots || [];
 
   const turnRows = turns.map((t) => [
     t.observedAtUtc,
@@ -99,6 +91,8 @@ function formatCsvBundle(snapshot, options = {}) {
     t.conversationId,
     t.turnIdx,
     t.modelName,
+    t.modelDisplayName || '',
+    t.thinkingLevel || '',
     t.workspace,
     t.source,
     t.isSubagent ? 'true' : 'false',
@@ -143,25 +137,15 @@ function formatCsvBundle(snapshot, options = {}) {
     s.filesModifiedCount
   ]);
 
-  const quotaRows = quotaSnapshots.map((q) => [
-    q.capturedAtUtc,
-    q.pool,
-    q.window,
-    q.remainingPct,
-    q.resetTimeUtc
-  ]);
-
   return [
     { filename: 'turns.csv', content: toCsv(TURN_COLUMNS, turnRows), rowCount: turnRows.length },
-    { filename: 'sessions.csv', content: toCsv(SESSION_COLUMNS, sessionRows), rowCount: sessionRows.length },
-    { filename: 'quota_snapshots.csv', content: toCsv(QUOTA_COLUMNS, quotaRows), rowCount: quotaRows.length }
+    { filename: 'sessions.csv', content: toCsv(SESSION_COLUMNS, sessionRows), rowCount: sessionRows.length }
   ];
 }
 
 module.exports = {
   TURN_COLUMNS,
   SESSION_COLUMNS,
-  QUOTA_COLUMNS,
   escapeCsvCell,
   formatCsvBundle
 };

@@ -66,15 +66,6 @@ const SAMPLE_SNAPSHOT = {
       filesReadCount: 1,
       filesModifiedCount: 1
     }
-  ],
-  quotaSnapshots: [
-    {
-      capturedAtUtc: '2026-11-28T19:00:00.000Z',
-      pool: 'gemini',
-      window: '5h',
-      remainingPct: 92,
-      resetTimeUtc: '2026-11-28T23:00:00.000Z'
-    }
   ]
 };
 
@@ -85,9 +76,9 @@ test('escapeCsvCell handles commas, double quotes, and newlines per RFC 4180', (
   assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"');
 });
 
-test('formatCsvBundle generates 3 CSV files with titles included by default and optional redaction', () => {
+test('formatCsvBundle generates 2 CSV files with titles included by default and optional redaction', () => {
   const files = formatCsvBundle(SAMPLE_SNAPSHOT);
-  assert.deepEqual(files.map((f) => f.filename), ['turns.csv', 'sessions.csv', 'quota_snapshots.csv']);
+  assert.deepEqual(files.map((f) => f.filename), ['turns.csv', 'sessions.csv']);
   assert.match(files[0].content, /^observed_at_utc,timestamp_source,conversation_id,/);
   assert.ok(files[1].content.includes('"Fix ""CSV"", quotes\nand newlines"'));
 
@@ -95,14 +86,14 @@ test('formatCsvBundle generates 3 CSV files with titles included by default and 
   assert.ok(!redacted[1].content.includes('Fix ""CSV""'));
 });
 
-test('formatJsonBundle and writeExportBundle write 3 valid JSON files atomically', () => {
+test('formatJsonBundle and writeExportBundle write 2 valid JSON files atomically', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-export-test-'));
   try {
     const files = formatJsonBundle(SAMPLE_SNAPSHOT);
-    assert.deepEqual(files.map((f) => f.filename), ['turns.json', 'sessions.json', 'quota_snapshots.json']);
+    assert.deepEqual(files.map((f) => f.filename), ['turns.json', 'sessions.json']);
 
     const written = writeExportBundle(dir, files);
-    assert.equal(written.length, 3);
+    assert.equal(written.length, 2);
     for (const w of written) {
       assert.ok(fs.existsSync(w.filePath));
       assert.ok(!fs.existsSync(`${w.filePath}.tmp`));
@@ -132,11 +123,6 @@ test('filterSnapshot filters by dateRange presets (today, 24h, 7d, 30d, all)', (
       { conversationId: 'c-5d', turnIdx: 0, observedAtUtc: '2026-11-23T12:00:00.000Z' },
       { conversationId: 'c-20d', turnIdx: 0, observedAtUtc: '2026-11-08T12:00:00.000Z' },
       { conversationId: 'c-60d', turnIdx: 0, observedAtUtc: '2026-09-29T12:00:00.000Z' }
-    ],
-    quotaSnapshots: [
-      { capturedAtUtc: '2026-11-28T15:00:00.000Z', pool: 'gemini', window: '5h', remainingPct: 90, resetTimeUtc: '' },
-      { capturedAtUtc: '2026-11-23T12:00:00.000Z', pool: 'gemini', window: '5h', remainingPct: 80, resetTimeUtc: '' },
-      { capturedAtUtc: '2026-09-29T12:00:00.000Z', pool: 'gemini', window: '5h', remainingPct: 70, resetTimeUtc: '' }
     ]
   };
 
@@ -144,7 +130,6 @@ test('filterSnapshot filters by dateRange presets (today, 24h, 7d, 30d, all)', (
   assert.equal(filterSnapshot(multiSnapshot, { dateRange: '7d', now }).sessions.length, 3);
   assert.equal(filterSnapshot(multiSnapshot, { dateRange: '30d', now }).sessions.length, 4);
   assert.equal(filterSnapshot(multiSnapshot, { dateRange: 'all', now }).sessions.length, 5);
-  assert.equal(filterSnapshot(multiSnapshot, { dateRange: '7d', now }).quotaSnapshots.length, 2);
 });
 
 test('filterSnapshot exports a single conversation with all recursively spawned subagents', () => {
@@ -161,10 +146,6 @@ test('filterSnapshot exports a single conversation with all recursively spawned 
       { conversationId: 'sub-1', turnIdx: 0, observedAtUtc: '2026-11-28T19:15:00.000Z' },
       { conversationId: 'sub-1-nested', turnIdx: 0, observedAtUtc: '2026-11-28T19:10:00.000Z' },
       { conversationId: 'other-root', turnIdx: 0, observedAtUtc: '2026-11-20T10:00:00.000Z' }
-    ],
-    quotaSnapshots: [
-      { capturedAtUtc: '2026-11-28T19:12:00.000Z', pool: 'gemini', window: '5h', remainingPct: 95, resetTimeUtc: '' },
-      { capturedAtUtc: '2026-11-20T10:00:00.000Z', pool: 'gemini', window: '5h', remainingPct: 50, resetTimeUtc: '' }
     ]
   };
 
@@ -179,6 +160,26 @@ test('filterSnapshot exports a single conversation with all recursively spawned 
   const filtered = filterSnapshot(treeSnapshot, { conversationId: 'root-1' });
   assert.deepEqual(filtered.sessions.map((s) => s.conversationId), ['root-1', 'sub-1', 'sub-1-nested']);
   assert.equal(filtered.turns.length, 3);
-  assert.equal(filtered.quotaSnapshots.length, 1);
-  assert.equal(filtered.quotaSnapshots[0].remainingPct, 95);
+
+  const multiFiltered = filterSnapshot(treeSnapshot, { conversationIds: ['root-1', 'other-root'] });
+  assert.deepEqual(
+    multiFiltered.sessions.map((s) => s.conversationId),
+    ['root-1', 'sub-1', 'sub-1-nested', 'other-root']
+  );
+  assert.equal(multiFiltered.turns.length, 4);
+
+  const { exportTelemetryBundle } = require('../src/exporters');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-export-ids-'));
+  try {
+    const bundleRes = exportTelemetryBundle(treeSnapshot, {
+      format: 'json',
+      targetDir: tmpDir,
+      conversationIds: ['other-root']
+    });
+    const sessionsOut = JSON.parse(fs.readFileSync(path.join(tmpDir, 'sessions.json'), 'utf8'));
+    assert.deepEqual(sessionsOut.sessions.map((s) => s.conversationId), ['other-root']);
+    assert.equal(bundleRes.written.find((w) => w.filename === 'turns.json').rowCount, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

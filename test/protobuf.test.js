@@ -52,6 +52,7 @@ test('decodeGenMetadata extracts model, usage tokens, and context window from di
   ]);
   const t1 = Buffer.concat([
     encodeLengthField(19, 'gemini-3.8-flash'),
+    encodeLengthField(21, 'Gemini 3.8 Flash (High)'),
     encodeLengthField(4, usageMsg),
     encodeLengthField(9, ctxMsg)
   ]);
@@ -60,6 +61,9 @@ test('decodeGenMetadata extracts model, usage tokens, and context window from di
   const decoded = decodeGenMetadata(root);
   assert.deepEqual(decoded, {
     modelName: 'gemini-3.8-flash',
+    modelDisplayName: 'Gemini 3.8 Flash (High)',
+    thinkingLevel: 'High',
+    lastStepIndex: null,
     nonCachedInput: 1200,
     cachedInput: 48000,
     outputTokens: 650,

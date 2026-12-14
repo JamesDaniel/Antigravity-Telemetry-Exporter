@@ -279,3 +279,112 @@ test('extractSessionActivity isolates read vs write paths within the same step a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('collectLocalTelemetry supports minMtimeMs and conversationIds partial scans without losing cache', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-partial-'));
+  try {
+    const convDir = path.join(home, '.gemini', 'antigravity', 'conversations');
+    fs.mkdirSync(convDir, { recursive: true });
+
+    const oldDbPath = path.join(convDir, 'old-conv.db');
+    const newDbPath = path.join(convDir, 'new-conv.db');
+    for (const [cid, p] of [['old-conv', oldDbPath], ['new-conv', newDbPath]]) {
+      const db = new DatabaseSync(p);
+      db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+      db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB);');
+      const genBlob = buildGenBlob({
+        model: 'gemini-2.5-pro',
+        fresh: 100,
+        cached: 20,
+        output: 10,
+        thinking: 5,
+        response: 15,
+        context: 120,
+        ceiling: 256000
+      });
+      db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(0, genBlob);
+      db.close();
+      assert.ok(cid);
+    }
+
+    const oldTime = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    fs.utimesSync(oldDbPath, oldTime, oldTime);
+
+    const cache = new Map();
+    const recentOnly = collectLocalTelemetry({
+      homeDir: home,
+      dataSource: 'ide',
+      cache,
+      minMtimeMs: Date.now() - 60 * 60 * 1000
+    });
+    assert.deepEqual(recentOnly.sessions.map((s) => s.conversationId), ['new-conv']);
+
+    const full = collectLocalTelemetry({ homeDir: home, dataSource: 'ide', cache });
+    assert.equal(full.sessions.length, 2);
+
+    const targeted = collectLocalTelemetry({
+      homeDir: home,
+      dataSource: 'ide',
+      cache,
+      conversationIds: ['new-conv']
+    });
+    assert.equal(targeted.sessions.length, 2);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('extractSessionActivity supports incremental steps updates and row-deletion resets', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-inc-act-'));
+  try {
+    const dbPath = path.join(dir, 'inc.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB);');
+    db.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)').run(
+      0,
+      14,
+      Buffer.from('{"prompt":"hi"}')
+    );
+    db.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)').run(
+      1,
+      15,
+      Buffer.from(JSON.stringify([{ tool: 'read_file', Path: '/repo/a.js' }]))
+    );
+    db.close();
+
+    const first = extractSessionActivity(dbPath, { returnState: true });
+    assert.equal(first.activity.userPrompts, 1);
+    assert.equal(first.activity.filesReadCount, 1);
+    assert.equal(first.activity.executedCommands, 0);
+
+    // No-op incremental check
+    const same = extractSessionActivity(dbPath, { priorState: first.state, returnState: true });
+    assert.deepEqual(same.activity, first.activity);
+
+    // Append new step
+    const db2 = new DatabaseSync(dbPath);
+    db2.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)').run(
+      2,
+      132,
+      Buffer.from(JSON.stringify([{ tool: 'run_command' }, { tool: 'edit_file', TargetFile: '/repo/b.js' }]))
+    );
+    db2.close();
+
+    const second = extractSessionActivity(dbPath, { priorState: same.state, returnState: true });
+    assert.equal(second.activity.userPrompts, 1);
+    assert.equal(second.activity.executedCommands, 1);
+    assert.equal(second.activity.filesReadCount, 1);
+    assert.equal(second.activity.filesModifiedCount, 1);
+
+    // Delete a step -> must fall back and recount accurately
+    const db3 = new DatabaseSync(dbPath);
+    db3.exec('DELETE FROM steps WHERE idx = 2;');
+    db3.close();
+
+    const afterDelete = extractSessionActivity(dbPath, { priorState: second.state, returnState: true });
+    assert.equal(afterDelete.activity.executedCommands, 0);
+    assert.equal(afterDelete.activity.filesModifiedCount, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

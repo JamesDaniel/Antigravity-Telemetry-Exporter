@@ -1,12 +1,31 @@
 # Antigravity Telemetry Exporter
 
-Read local Antigravity telemetry, monitor live session/turn counts and quota status in the status bar, and export structured telemetry bundles to **CSV** or **JSON**.
+Read local Antigravity telemetry, view conversation cost estimates, and export structured telemetry bundles to **CSV** or **JSON**.
+
+## Requirements
+
+- VS Code `1.101.0+` / Antigravity IDE (Electron 35+ / Node.js `22.13+` with built-in `node:sqlite`).
+
+## Installation (CLI)
+
+Build the `.vsix` package and install it from the terminal:
+
+```bash
+npm run package
+antigravity --install-extension antigravity-telemetry-exporter-*.vsix
+```
+
+For VS Code instead of Antigravity IDE:
+
+```bash
+code --install-extension antigravity-telemetry-exporter-*.vsix
+```
 
 ## Features
 
-- **Local Telemetry Indexing:** Automatically discovers and reads local Antigravity IDE and CLI data roots (`auto`, `ide`, `cli`, or `all`).
+- **Local Telemetry Indexing:** Automatically discovers and reads local Antigravity IDE and CLI data roots (`auto`, `ide`, `cli`, or `all`), scanning only recent active chats at startup and loading full history on demand via **Load All Data**.
 - **Dashboard (status bar button):** Click `AG Exporter` in the status bar (or run **Open Dashboard**) to open a webview where you can:
-  - Browse recent conversations, filter by text, and filter by a specific day with a date picker (future dates are blocked).
+  - Browse recent conversations (or click **Load All Data** for full history), filter by text, and filter by a specific day with a date picker (future dates are blocked).
   - Export the telemetry bundle for all conversations, one day, or a single conversation (+ its subagents) as CSV or JSON.
   - See a **pay-as-you-go price estimate** for a single conversation, broken down per model (including subagents and mid-conversation model switches).
 - **Pay-as-you-go Price Estimate:** Cost is estimated from telemetry token counts (uncached input, cached input, output incl. thinking) × editable per-1M-token prices per model.
@@ -14,20 +33,19 @@ Read local Antigravity telemetry, monitor live session/turn counts and quota sta
   - **Fetch Free Prices** pulls public USD prices (no API key) from LiteLLM's GitHub pricing file, falling back to OpenRouter. The source URL is shown.
   - **Fetch FX Rate** pulls ECB reference rates (no API key) from Frankfurter so prices can be converted between USD/EUR/GBP. These are approximations, not GCP's exact billing FX rate.
   - Estimates are approximate; internal/preview model names may not appear in public price lists, so edit those prices manually.
-- **3-File Export Bundle (CSV or JSON):**
+- **2-File Export Bundle (CSV or JSON):**
   - `turns.csv` / `turns.json` — Per-turn token usage (cached/non-cached input, output, thinking, response, context size, compactions, subagent flags, and timestamps).
   - `sessions.csv` / `sessions.json` — Per-conversation rollups (nesting depth, subagent role, model, token totals, cache rate, tool calls, commands, file reads/writes, and optional titles).
-  - `quota_snapshots.csv` / `quota_snapshots.json` — Live 5-hour / 7-day quota snapshots polled from the local Antigravity Language Server.
-- **Programmatic API:** Exposes `getSnapshot()`, `getQuota()`, `refresh()`, and `exportNow(options)` from the activated extension for scripts or other extensions.
+- **Programmatic API:** Exposes `getSnapshot()`, `refresh()`, and `exportNow(options)` from the activated extension for scripts or other extensions.
 
 ## Commands
 
 Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
 
 - **`Antigravity Telemetry Exporter: Open Dashboard`** — Open the dashboard webview (also opened by the status bar button).
-- **`Antigravity Telemetry Exporter: Export Telemetry`** — Pick CSV or JSON and a target folder to write the 3-file telemetry bundle.
-- **`Antigravity Telemetry Exporter: Refresh Now`** — Re-scan local Antigravity roots and refresh live quota data.
-- **`Antigravity Telemetry Exporter: Status Check`** — Show discovered data roots, indexed session/turn counts, and live quota connection status.
+- **`Antigravity Telemetry Exporter: Export Telemetry`** — Pick CSV or JSON and a target folder to write the 2-file telemetry bundle.
+- **`Antigravity Telemetry Exporter: Refresh Now`** — Re-scan local Antigravity roots.
+- **`Antigravity Telemetry Exporter: Status Check`** — Show discovered data roots and indexed session/turn counts.
 
 ## Extension Settings
 
@@ -35,18 +53,15 @@ Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
 | --- | --- | --- |
 | `antigravityTelemetryExporter.enabled` | `true` | Enable background telemetry collection and status bar updates. |
 | `antigravityTelemetryExporter.dataSource` | `"auto"` | Which local Antigravity data roots to read (`auto`, `ide`, `cli`, `all`). |
-| `antigravityTelemetryExporter.exportFormat` | `"csv"` | Default 3-file export format (`csv` or `json`). |
+| `antigravityTelemetryExporter.exportFormat` | `"csv"` | Default 2-file export format (`csv` or `json`). |
 | `antigravityTelemetryExporter.exportDirectory` | `""` | Default output folder for telemetry exports. Leave blank to prompt each time. |
 | `antigravityTelemetryExporter.includeTitles` | `true` | Include conversation titles in exported sessions data. |
-| `antigravityTelemetryExporter.enableQuotaPolling` | `true` | Poll the local Antigravity Language Server for live 5h/7d quota snapshots. |
-| `antigravityTelemetryExporter.quotaRefreshIntervalSeconds` | `60` | Interval in seconds between live quota snapshot checks (`15`–`3600`). |
-| `antigravityTelemetryExporter.sqlitePath` | `""` | Optional custom path to the `sqlite3` CLI fallback binary. |
 
 ## Design Philosophy
 
 - **Stay within the extension's scope:** Do the best job possible with what this extension directly controls and keep the implementation simple.
-- **Don't work around upstream limits:** If external systems (such as Antigravity's local SQLite databases or Language Server RPCs) return incomplete data or lack certain fields (for example, unavailable quota snapshots), export what is genuinely available rather than fabricating data or over-engineering client-side hacks. Fixes for limitations in external interfaces belong in those interfaces, not the client.
-- **Fail safely at external boundaries:** Use defensive parsing and error handling around filesystem reads, SQLite locks/schema differences, binary protobuf blobs, timestamps, and loopback RPC responses so unexpected or incomplete external input never crashes the extension.
+- **Don't work around upstream limits:** If external systems (such as Antigravity's local SQLite databases) return incomplete data or lack certain fields, export what is genuinely available rather than fabricating data or over-engineering client-side hacks. Fixes for limitations in external interfaces belong in those interfaces, not the client.
+- **Fail safely at external boundaries:** Use defensive parsing and error handling around filesystem reads, SQLite locks, binary protobuf blobs, and timestamps so unexpected or incomplete external input never crashes the extension.
 
 ## Known Caveats
 

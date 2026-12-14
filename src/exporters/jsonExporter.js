@@ -1,16 +1,15 @@
 /**
- * JSON serializer for the 3-file BigQuery / Gemini Web export bundle:
+ * JSON serializer for the 2-file BigQuery / Gemini Web export bundle:
  * - turns.json
  * - sessions.json
- * - quota_snapshots.json
  */
 
 const SCHEMA_VERSION = 1;
 
 /**
- * Formats a normalized telemetry snapshot into the 3-file JSON bundle.
+ * Formats a normalized telemetry snapshot into the 2-file JSON bundle.
  *
- * @param {{ collectedAtUtc?: string, turns?: any[], sessions?: any[], quotaSnapshots?: any[] }} snapshot
+ * @param {{ collectedAtUtc?: string, turns?: any[], sessions?: any[] }} snapshot
  * @param {{ includeTitles?: boolean }} [options]
  * @returns {Array<{ filename: string, content: string, rowCount: number }>}
  */
@@ -22,7 +21,6 @@ function formatJsonBundle(snapshot, options = {}) {
     const { workspacePaths: _omitted, ...rest } = s;
     return includeTitles ? rest : { ...rest, title: '' };
   });
-  const quotaSnapshots = snapshot.quotaSnapshots || [];
 
   return [
     {
@@ -34,11 +32,6 @@ function formatJsonBundle(snapshot, options = {}) {
       filename: 'sessions.json',
       rowCount: sessions.length,
       content: `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, exportedAtUtc, count: sessions.length, sessions }, null, 2)}\n`
-    },
-    {
-      filename: 'quota_snapshots.json',
-      rowCount: quotaSnapshots.length,
-      content: `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, exportedAtUtc, count: quotaSnapshots.length, quotaSnapshots }, null, 2)}\n`
     }
   ];
 }

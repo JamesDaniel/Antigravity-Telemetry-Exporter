@@ -22,10 +22,7 @@ test('getSettings returns default values when configuration is unset', () => {
       dataSource: 'auto',
       exportFormat: 'csv',
       exportDirectory: '',
-      includeTitles: true,
-      enableQuotaPolling: true,
-      quotaRefreshIntervalSeconds: 60,
-      sqlitePath: ''
+      includeTitles: true
     });
   } finally {
     stub.restore();

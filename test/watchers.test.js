@@ -54,12 +54,14 @@ test('createTelemetryWatchers debounces conversation .db-wal changes and ignores
     fs.writeFileSync(path.join(rootDir, 'conversation_summaries.db-shm'), 'shm-should-be-ignored');
     fs.writeFileSync(path.join(convDir, 'abc.db-wal'), '1');
     fs.writeFileSync(path.join(convDir, 'abc.db-wal'), '12');
+    fs.writeFileSync(path.join(convDir, 'def.db-wal'), '99');
 
     await new Promise((r) => setTimeout(r, 150));
 
     assert.equal(events.length, 1);
     assert.equal(events[0].kind, 'conversation');
-    assert.equal(events[0].filename, 'abc.db-wal');
+    assert.equal(events[0].filename, 'def.db-wal');
+    assert.deepEqual(events[0].filenames.slice().sort(), ['abc.db-wal', 'def.db-wal']);
   } finally {
     watcher.dispose();
     fs.rmSync(rootDir, { recursive: true, force: true });
