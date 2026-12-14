@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{locale}}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -175,6 +175,50 @@
             <button id="fetchFxBtn" class="btn btn-secondary btn-sm" type="button" title="Fetch ECB reference FX rates (USD to EUR/GBP) to convert prices between currencies">Fetch FX Rate</button>
             <button id="resetPricingBtn" class="btn btn-secondary btn-sm" type="button" title="Reset model prices to built-in export-example defaults">Reset Defaults</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 5: Focused Chat Insights -->
+    <section class="card section-card">
+      <div class="section-header">
+        <div>
+          <h2>Focused Chat Insights</h2>
+          <span id="insightsSubtitle" class="muted small-text">Click "Focus" on a conversation above to view live prompt &amp; cache insights</span>
+        </div>
+      </div>
+
+      <div id="insightsBox" class="insights-wrap hidden">
+        <div class="insights-grid">
+          <div class="insight-card">
+            <div id="insightCallsLabel" class="insight-label">Last Prompt API Calls</div>
+            <div id="insightPromptCalls" class="insight-value">--</div>
+            <div id="insightPromptTokens" class="insight-sub muted">--</div>
+          </div>
+
+          <div class="insight-card">
+            <div class="insight-label">Last Prompt Cache</div>
+            <div id="insightPromptCache" class="insight-value">--</div>
+            <div id="insightPromptCacheSub" class="insight-sub muted">--</div>
+          </div>
+
+          <div class="insight-card">
+            <div class="insight-label">Model &amp; Thinking</div>
+            <div id="insightPromptModel" class="insight-value insight-value-sm">--</div>
+            <div id="insightPromptThinking" class="insight-sub muted">--</div>
+          </div>
+
+          <div class="insight-card">
+            <div class="insight-label">Last Prompt Cost</div>
+            <div id="insightPromptCost" class="insight-value insight-cost">--</div>
+            <div id="insightPromptCostSub" class="insight-sub muted">--</div>
+          </div>
+        </div>
+
+        <div class="insights-session-row muted small-text">
+          <span><strong>Session:</strong> <span id="insightSessionPrompts">--</span></span>
+          <span><strong>Peak Context:</strong> <span id="insightSessionContext">--</span></span>
+          <span><strong>Session Cache:</strong> <span id="insightSessionCache">--</span></span>
         </div>
       </div>
     </section>

@@ -82,6 +82,14 @@ test('activate registers commands, status bar, public API, and exports 2-file CS
     assert.ok(fs.existsSync(path.join(exportDir, 'turns.json')));
     assert.ok(fs.existsSync(path.join(exportDir, 'sessions.json')));
 
+    const filteredResult = api.exportNow({
+      format: 'json',
+      targetDir: exportDir,
+      conversationIds: ['__nonexistent_conv_id__']
+    });
+    assert.equal(filteredResult.written[0].rowCount, 0);
+    assert.equal(filteredResult.written[1].rowCount, 0);
+
     assert.doesNotThrow(() => deactivate());
   } finally {
     stub.restore();

@@ -75,6 +75,111 @@ function sanitizePricingConfig(raw) {
   return result;
 }
 
+function buildConversationInsights(turns, topLevel) {
+  const turnsByConv = new Map();
+  for (const t of turns) {
+    if (!t || !t.conversationId) continue;
+    let list = turnsByConv.get(t.conversationId);
+    if (!list) {
+      list = [];
+      turnsByConv.set(t.conversationId, list);
+    }
+    list.push(t);
+  }
+
+  const insights = {};
+  for (const s of topLevel) {
+    const convTurns = turnsByConv.get(s.conversationId);
+    if (!convTurns || convTurns.length === 0) continue;
+
+    convTurns.sort((a, b) => (Number(a.turnIdx) || 0) - (Number(b.turnIdx) || 0));
+    const latestTurn = convTurns[convTurns.length - 1];
+
+    let lastPromptTurns = [];
+    let isTurnFallback = false;
+    if (typeof s.lastUserPromptStepIdx === 'number' && s.lastUserPromptStepIdx >= 0) {
+      lastPromptTurns = convTurns.filter(
+        (t) => typeof t.lastStepIndex === 'number' && t.lastStepIndex >= s.lastUserPromptStepIdx
+      );
+    }
+    if (lastPromptTurns.length === 0) {
+      lastPromptTurns = [latestTurn];
+      isTurnFallback = true;
+    }
+
+    const firstTurn = lastPromptTurns[0];
+    const firstNonCached = Number(firstTurn.nonCachedInput) || 0;
+    const firstCached = Number(firstTurn.cachedInput) || 0;
+    const firstTotalIn = firstNonCached + firstCached;
+    const firstCacheRate = firstTotalIn > 0 ? Number(((firstCached / firstTotalIn) * 100).toFixed(1)) : null;
+
+    const perModelMap = new Map();
+    const modelLabels = [];
+    const thinkingLevels = [];
+    let nonCachedInput = 0;
+    let cachedInput = 0;
+    let outputTokens = 0;
+    let thinkingTokens = 0;
+
+    for (const t of lastPromptTurns) {
+      const mName = t.modelName || 'unknown';
+      const nc = Number(t.nonCachedInput) || 0;
+      const ca = Number(t.cachedInput) || 0;
+      const out = Number(t.outputTokens) || 0;
+      nonCachedInput += nc;
+      cachedInput += ca;
+      outputTokens += out;
+      thinkingTokens += Number(t.thinkingTokens) || 0;
+
+      let agg = perModelMap.get(mName);
+      if (!agg) {
+        agg = { modelName: mName, nonCachedInput: 0, cachedInput: 0, outputTokens: 0 };
+        perModelMap.set(mName, agg);
+      }
+      agg.nonCachedInput += nc;
+      agg.cachedInput += ca;
+      agg.outputTokens += out;
+
+      const label = t.modelDisplayName || mName;
+      if (label && !modelLabels.includes(label)) modelLabels.push(label);
+      if (t.thinkingLevel && !thinkingLevels.includes(t.thinkingLevel)) thinkingLevels.push(t.thinkingLevel);
+    }
+
+    let coldMisses = 0;
+    for (const t of convTurns) {
+      if ((Number(t.turnIdx) || 0) > 0 && (Number(t.cachedInput) || 0) === 0 && (Number(t.nonCachedInput) || 0) > 10000) {
+        coldMisses++;
+      }
+    }
+
+    insights[s.conversationId] = {
+      lastPrompt: {
+        isTurnFallback,
+        calls: lastPromptTurns.length,
+        firstNonCached,
+        firstCached,
+        firstCacheRate,
+        nonCachedInput,
+        cachedInput,
+        outputTokens,
+        thinkingTokens,
+        models: modelLabels,
+        thinkingLevels,
+        perModelUsage: Array.from(perModelMap.values())
+      },
+      session: {
+        userPrompts: Number(s.userPrompts) || 0,
+        calls: Number(s.calls) || convTurns.length,
+        peakContext: Number(s.peakContext) || 0,
+        contextCeiling: Number(latestTurn.contextCeiling) || 0,
+        cacheVolumeRate: Number(s.cacheVolumeRate) || 0,
+        coldMisses
+      }
+    };
+  }
+  return insights;
+}
+
 /**
  * Builds a compact, webview-safe payload from a collector snapshot, settings, and model pricing config.
  *
@@ -84,12 +189,14 @@ function sanitizePricingConfig(raw) {
  */
 function buildDashboardPayload(snapshot = {}, settings = {}, pricingConfig = null) {
   const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+  const turns = Array.isArray(snapshot.turns) ? snapshot.turns : [];
   const roots = Array.isArray(snapshot.roots) ? snapshot.roots : [];
   const topLevel = getTopLevelConversations(sessions);
   const conversationUsage = aggregateUsageForConversations(
     snapshot,
     topLevel.map((s) => s.conversationId)
   );
+  const conversationInsights = buildConversationInsights(turns, topLevel);
 
   const activePricing = pricingConfig
     ? sanitizePricingConfig(pricingConfig)
@@ -109,6 +216,7 @@ function buildDashboardPayload(snapshot = {}, settings = {}, pricingConfig = nul
       subagentCount: s.subagentCount
     })),
     conversationUsage,
+    conversationInsights,
     pricingConfig: activePricing,
     settings: {
       enabled: settings.enabled !== false,
@@ -119,19 +227,68 @@ function buildDashboardPayload(snapshot = {}, settings = {}, pricingConfig = nul
   };
 }
 
+function normalizeBcp47Locale(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw.trim().split('.')[0].split('@')[0].replace(/_/g, '-');
+  if (!cleaned || cleaned.toUpperCase() === 'C' || cleaned.toUpperCase() === 'POSIX') return '';
+  return cleaned;
+}
+
+function resolveDisplayLocale(options = {}) {
+  const explicit = normalizeBcp47Locale(options.locale);
+  if (explicit) return explicit;
+
+  const envLcTime = normalizeBcp47Locale(options.lcTime !== undefined ? options.lcTime : process.env.LC_TIME);
+  if (envLcTime) return envLcTime;
+
+  const envLcAll = normalizeBcp47Locale(options.lcAll !== undefined ? options.lcAll : process.env.LC_ALL);
+  if (envLcAll && envLcAll.toLowerCase() !== 'en' && envLcAll.toLowerCase() !== 'en-us') return envLcAll;
+
+  const vscodeLang = normalizeBcp47Locale(
+    options.vscodeLanguage !== undefined ? options.vscodeLanguage : (vscode.env && vscode.env.language)
+  );
+  if (vscodeLang && vscodeLang.toLowerCase() !== 'en' && vscodeLang.toLowerCase() !== 'en-us') {
+    return vscodeLang;
+  }
+
+  let resolvedLocale = '';
+  let timeZone = options.timeZone || '';
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions();
+    resolvedLocale = normalizeBcp47Locale(options.intlLocale !== undefined ? options.intlLocale : resolved.locale);
+    if (!timeZone) timeZone = resolved.timeZone || '';
+  } catch {
+    // Ignore Intl errors
+  }
+
+  if (resolvedLocale && resolvedLocale.toLowerCase() !== 'en' && resolvedLocale.toLowerCase() !== 'en-us') {
+    return resolvedLocale;
+  }
+
+  // Linux/Electron often defaults LANG to en_US.UTF-8 even when the system timezone is outside the US.
+  if (timeZone === 'Europe/Dublin') return 'en-IE';
+  if (/^(?:Europe|Australia|Asia|Africa)\/|^(?:Pacific\/Auckland|Atlantic\/Reykjavik)$/.test(timeZone)) {
+    return 'en-GB';
+  }
+
+  return resolvedLocale || vscodeLang || 'en';
+}
+
 /**
  * Renders `src/ui/webview/dashboard.html` with CSP nonces and webview asset URIs.
  *
- * @param {{ cspSource?: string, cssUri?: string, scriptUri?: string, iconUri?: string, nonce?: string, version?: string }} params
+ * @param {{ cspSource?: string, cssUri?: string, scriptUri?: string, iconUri?: string, nonce?: string, version?: string, locale?: string }} params
  */
 function renderDashboardHtml(params = {}) {
   const template = fs.readFileSync(HTML_TEMPLATE_PATH, 'utf8');
   const nonce = params.nonce || crypto.randomBytes(16).toString('hex');
+  const locale = resolveDisplayLocale({ locale: params.locale });
   const iconHtml = params.iconUri
     ? `<img src="${escapeAttr(params.iconUri)}" class="brand-icon" alt="Antigravity Telemetry Exporter Logo" />`
     : '<div class="brand-icon-fallback">AG</div>';
 
   return template
+    .replace(/\{\{locale\}\}/g, escapeAttr(locale))
     .replace(/\{\{cspSource\}\}/g, escapeAttr(params.cspSource || ''))
     .replace(/\{\{nonce\}\}/g, escapeAttr(nonce))
     .replace(/\{\{cssUri\}\}/g, escapeAttr(params.cssUri || ''))
@@ -432,6 +589,7 @@ function createDashboardPanel(deps) {
 
 module.exports = {
   buildDashboardPayload,
+  resolveDisplayLocale,
   renderDashboardHtml,
   createDashboardPanel
 };

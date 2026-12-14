@@ -26,7 +26,8 @@ function emptyCounts() {
     subagentsInvoked132: 0,
     webRequests15: 0,
     webRequests132: 0,
-    imageSteps: 0
+    imageSteps: 0,
+    lastUserPromptStepIdx: -1
   };
 }
 
@@ -54,7 +55,8 @@ function countsToActivity(counts, readSet, modSet) {
     webRequests: Math.max(counts.webRequests15, counts.webRequests132),
     analyzedImages: counts.imageSteps,
     filesReadCount: readSet.size,
-    filesModifiedCount: modSet.size
+    filesModifiedCount: modSet.size,
+    lastUserPromptStepIdx: counts.lastUserPromptStepIdx >= 0 ? counts.lastUserPromptStepIdx : null
   };
 }
 
@@ -154,7 +156,8 @@ function extractSessionActivity(dbPath, options = {}) {
             instr(CAST(step_payload AS TEXT), 'search_web') > 0
           ) THEN 1 ELSE 0 END) AS webRequests132,
           SUM(CASE WHEN instr(CAST(step_payload AS TEXT), 'image/') > 0 OR
-            instr(CAST(step_payload AS TEXT), 'browser_screenshot') > 0 THEN 1 ELSE 0 END) AS imageSteps
+            instr(CAST(step_payload AS TEXT), 'browser_screenshot') > 0 THEN 1 ELSE 0 END) AS imageSteps,
+          COALESCE(MAX(CASE WHEN step_type = 14 THEN idx ELSE NULL END), -1) AS maxUserPromptIdx
         FROM steps ${whereClause}`,
         params,
         db
@@ -175,6 +178,10 @@ function extractSessionActivity(dbPath, options = {}) {
         counts.webRequests15 += Number(countRows[0].webRequests15) || 0;
         counts.webRequests132 += Number(countRows[0].webRequests132) || 0;
         counts.imageSteps += Number(countRows[0].imageSteps) || 0;
+        const maxPromptIdx = countRows[0].maxUserPromptIdx !== undefined ? Number(countRows[0].maxUserPromptIdx) : -1;
+        if (maxPromptIdx > counts.lastUserPromptStepIdx) {
+          counts.lastUserPromptStepIdx = maxPromptIdx;
+        }
       }
 
       const fileWhere = afterIdx >= 0 ? 'idx > ? AND ' : '';

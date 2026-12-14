@@ -38,7 +38,9 @@ function activate(context) {
   activeCollector = collector;
 
   function getExportScanOptions(options = {}) {
-    if (options.conversationId) return {};
+    if (options.conversationId || (Array.isArray(options.conversationIds) && options.conversationIds.length > 0)) {
+      return {};
+    }
     if (options.sinceUtc || (options.dateRange && String(options.dateRange).toLowerCase() !== 'all')) {
       const { resolveDateBounds } = require('./exporters/filter');
       const { startMs } = resolveDateBounds(options);
@@ -64,7 +66,8 @@ function activate(context) {
       dateRange: options.dateRange,
       sinceUtc: options.sinceUtc,
       untilUtc: options.untilUtc,
-      conversationId: options.conversationId
+      conversationId: options.conversationId,
+      conversationIds: options.conversationIds
     });
   }
 

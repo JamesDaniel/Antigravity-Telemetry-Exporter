@@ -258,6 +258,7 @@ function analyzeConversationDb(params) {
         modelName: decoded.modelName || lastKnownModel,
         modelDisplayName: decoded.modelDisplayName || lastKnownModelDisplayName,
         thinkingLevel: decoded.modelDisplayName ? (decoded.thinkingLevel || '') : lastKnownThinkingLevel,
+        lastStepIndex: typeof decoded.lastStepIndex === 'number' ? decoded.lastStepIndex : null,
         workspace: workspaceInfo.workspaceName,
         source,
         isSubagent,

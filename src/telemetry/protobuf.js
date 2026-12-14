@@ -156,6 +156,20 @@ function decodeGenMetadata(buf) {
   const modelDisplayName = displayField && displayField.val ? displayField.val : '';
   const thinkingLevel = parseThinkingLevel(modelDisplayName);
 
+  let lastStepIndex = null;
+  for (const f of t1.val) {
+    if (f.tag !== 20 || f.type !== 'message' || !Array.isArray(f.val)) continue;
+    const kField = f.val.find((x) => x.tag === 1 && x.type === 'string');
+    if (kField && kField.val === 'last_step_index') {
+      const vField = f.val.find((x) => x.tag === 2 && x.type === 'string');
+      const parsedIdx = vField && vField.val !== undefined ? Number(vField.val) : NaN;
+      if (Number.isInteger(parsedIdx) && parsedIdx >= 0) {
+        lastStepIndex = parsedIdx;
+      }
+      break;
+    }
+  }
+
   const t4 = t1.val.find((f) => f.tag === 4 && f.type === 'message');
   if (!t4) return null;
 
@@ -193,6 +207,7 @@ function decodeGenMetadata(buf) {
     modelName,
     modelDisplayName,
     thinkingLevel,
+    lastStepIndex,
     nonCachedInput,
     cachedInput,
     outputTokens,

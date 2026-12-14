@@ -6,6 +6,7 @@
     hasFullHistory: false,
     topLevelSessions: [],
     conversationUsage: {},
+    conversationInsights: {},
     pricingConfig: { currency: 'EUR', models: {} },
     roots: [],
     settings: {
@@ -46,6 +47,20 @@
     fetchRemotePricesBtn: document.getElementById('fetchRemotePricesBtn'),
     fetchFxBtn: document.getElementById('fetchFxBtn'),
     resetPricingBtn: document.getElementById('resetPricingBtn'),
+    insightsSubtitle: document.getElementById('insightsSubtitle'),
+    insightsBox: document.getElementById('insightsBox'),
+    insightCallsLabel: document.getElementById('insightCallsLabel'),
+    insightPromptCalls: document.getElementById('insightPromptCalls'),
+    insightPromptTokens: document.getElementById('insightPromptTokens'),
+    insightPromptCache: document.getElementById('insightPromptCache'),
+    insightPromptCacheSub: document.getElementById('insightPromptCacheSub'),
+    insightPromptModel: document.getElementById('insightPromptModel'),
+    insightPromptThinking: document.getElementById('insightPromptThinking'),
+    insightPromptCost: document.getElementById('insightPromptCost'),
+    insightPromptCostSub: document.getElementById('insightPromptCostSub'),
+    insightSessionPrompts: document.getElementById('insightSessionPrompts'),
+    insightSessionContext: document.getElementById('insightSessionContext'),
+    insightSessionCache: document.getElementById('insightSessionCache'),
     exportFormat: document.getElementById('exportFormat'),
     exportDirValue: document.getElementById('exportDirValue'),
     browseDirBtn: document.getElementById('browseDirBtn'),
@@ -454,6 +469,92 @@
     } else {
       els.convTotalCost.textContent = formatCurrency(totalCost, currency);
     }
+
+    renderFocusedInsights();
+  }
+
+  function renderFocusedInsights() {
+    const insight = focusedConversationId && state.conversationInsights
+      ? state.conversationInsights[focusedConversationId]
+      : null;
+
+    if (!focusedConversationId || !insight) {
+      els.insightsBox.classList.add('hidden');
+      els.insightsSubtitle.textContent = focusedConversationId
+        ? 'No turn telemetry recorded for this conversation yet'
+        : 'Click "Focus" on a conversation above to view live prompt & cache insights';
+      return;
+    }
+
+    const focusedSession = state.topLevelSessions.find((s) => s.conversationId === focusedConversationId);
+    const title = (focusedSession && focusedSession.title) || focusedConversationId;
+    els.insightsSubtitle.textContent = `Focused: ${title}`;
+    els.insightsBox.classList.remove('hidden');
+
+    const lp = insight.lastPrompt;
+    const sess = insight.session;
+    const currency = (state.pricingConfig && state.pricingConfig.currency) || 'EUR';
+
+    els.insightCallsLabel.textContent = lp.isTurnFallback ? 'Latest Turn API Call' : 'Last Prompt API Calls';
+    els.insightPromptCalls.textContent = `${lp.calls} call${lp.calls === 1 ? '' : 's'}`;
+    els.insightPromptTokens.textContent = `${formatTokenCount(lp.nonCachedInput)} in · ${formatTokenCount(lp.cachedInput)} cached · ${formatTokenCount(lp.outputTokens)} out`;
+
+    els.insightPromptCache.classList.remove('cache-hit', 'cache-miss');
+    if (lp.firstCacheRate === null) {
+      els.insightPromptCache.textContent = 'No input';
+      els.insightPromptCacheSub.textContent = '0 input tokens on first call';
+    } else if (lp.firstCached === 0 && lp.firstNonCached > 0) {
+      els.insightPromptCache.textContent = 'Cold Miss (0%)';
+      els.insightPromptCache.classList.add('cache-miss');
+      els.insightPromptCacheSub.textContent = `${formatTokenCount(lp.firstNonCached)} uncached on 1st call`;
+    } else {
+      els.insightPromptCache.textContent = `Hit (${lp.firstCacheRate}%)`;
+      els.insightPromptCache.classList.add('cache-hit');
+      els.insightPromptCacheSub.textContent = `${formatTokenCount(lp.firstCached)} cached · ${formatTokenCount(lp.firstNonCached)} new`;
+    }
+
+    els.insightPromptModel.textContent = lp.models.length > 0 ? lp.models.join(' → ') : 'unknown';
+    els.insightPromptThinking.textContent = lp.thinkingLevels.length > 0
+      ? `Thinking: ${lp.thinkingLevels.join(' → ')} (${formatTokenCount(lp.thinkingTokens)} tok)`
+      : `Thinking tokens: ${formatTokenCount(lp.thinkingTokens)}`;
+
+    let promptCost = 0;
+    let allPriced = lp.perModelUsage.length > 0;
+    let anyPriced = false;
+    for (const mu of lp.perModelUsage) {
+      const price = resolveModelPrice(mu.modelName);
+      if (!price) {
+        allPriced = false;
+        continue;
+      }
+      anyPriced = true;
+      promptCost +=
+        (mu.nonCachedInput / 1_000_000) * (Number(price.input) || 0) +
+        (mu.cachedInput / 1_000_000) * (Number(price.cached) || 0) +
+        (mu.outputTokens / 1_000_000) * (Number(price.output) || 0);
+    }
+    if (!anyPriced) {
+      els.insightPromptCost.textContent = 'Set prices';
+      els.insightPromptCostSub.textContent = 'Configure rates in Panel 4';
+    } else if (!allPriced) {
+      els.insightPromptCost.textContent = `${formatCurrency(promptCost, currency)} (partial)`;
+      els.insightPromptCostSub.textContent = 'Some models unpriced';
+    } else {
+      els.insightPromptCost.textContent = formatCurrency(promptCost, currency);
+      els.insightPromptCostSub.textContent = `${lp.calls} call${lp.calls === 1 ? '' : 's'} total`;
+    }
+
+    const avgCalls = sess.userPrompts > 0 ? (sess.calls / sess.userPrompts).toFixed(1) : sess.calls;
+    els.insightSessionPrompts.textContent = `${sess.userPrompts} prompts · ${sess.calls} calls (${avgCalls}/prompt)`;
+
+    const ctxPct = sess.contextCeiling > 0 ? Math.round((sess.peakContext / sess.contextCeiling) * 100) : null;
+    els.insightSessionContext.textContent = sess.contextCeiling > 0
+      ? `${formatTokenCount(sess.peakContext)} / ${formatTokenCount(sess.contextCeiling)} (${ctxPct}%)`
+      : formatTokenCount(sess.peakContext);
+
+    els.insightSessionCache.textContent = sess.coldMisses > 0
+      ? `${sess.cacheVolumeRate}% hit (${sess.coldMisses} cold reset${sess.coldMisses === 1 ? '' : 's'})`
+      : `${sess.cacheVolumeRate}% hit (0 cold resets)`;
   }
 
   function renderConversationCost(forceRebuild = true) {
@@ -817,6 +918,9 @@
     }
   });
 
+  if (els.exportDate && document.documentElement.lang) {
+    els.exportDate.lang = document.documentElement.lang;
+  }
   syncDateMax();
   bindEvents();
   syncSelectionUI();

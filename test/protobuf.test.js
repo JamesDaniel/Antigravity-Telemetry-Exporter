@@ -63,6 +63,7 @@ test('decodeGenMetadata extracts model, usage tokens, and context window from di
     modelName: 'gemini-3.8-flash',
     modelDisplayName: 'Gemini 3.8 Flash (High)',
     thinkingLevel: 'High',
+    lastStepIndex: null,
     nonCachedInput: 1200,
     cachedInput: 48000,
     outputTokens: 650,

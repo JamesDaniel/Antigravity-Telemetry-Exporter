@@ -31,6 +31,7 @@ test('renderDashboardHtml injects CSP nonce, asset URIs, and version without inl
     assert.ok(html.includes('src="vscode-webview://js/dashboard.js"'));
     assert.ok(html.includes('v0.1.2'));
     assert.ok(html.includes('id="loadAllBtn"'));
+    assert.ok(!html.includes('{{locale}}'));
     assert.ok(html.includes('id="exportDate"') && html.includes('type="date"'));
     assert.ok(html.includes('id="conversationCostBox"'));
     assert.ok(html.includes('id="convModelsTbody"'));
@@ -52,6 +53,12 @@ test('renderDashboardHtml injects CSP nonce, asset URIs, and version without inl
     for (const match of clientJs.matchAll(/document\.getElementById\('([^']+)'\)/g)) {
       assert.ok(html.includes(`id="${match[1]}"`), `Missing DOM element id="${match[1]}" in dashboard.html`);
     }
+
+    const { resolveDisplayLocale } = require('../src/ui/dashboardPanel');
+    assert.equal(resolveDisplayLocale({ lcTime: 'en_IE.UTF-8' }), 'en-IE');
+    assert.equal(resolveDisplayLocale({ lcTime: '', lcAll: '', vscodeLanguage: 'en', intlLocale: 'en-US', timeZone: 'Europe/Dublin' }), 'en-IE');
+    assert.equal(resolveDisplayLocale({ lcTime: '', lcAll: '', vscodeLanguage: 'en', intlLocale: 'en-US', timeZone: 'Europe/London' }), 'en-GB');
+    assert.equal(resolveDisplayLocale({ lcTime: '', lcAll: '', vscodeLanguage: 'en', intlLocale: 'en-US', timeZone: 'America/New_York' }), 'en-US');
   } finally {
     stub.restore();
     clearDashboardCache();
